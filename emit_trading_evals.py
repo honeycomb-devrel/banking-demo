@@ -32,8 +32,8 @@ for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"
 TRACE_ID = 0xd53a526b520404a89e8fdd62301db393
 SPAN_ID = 0x4e8aa7d89937c2f8
 CONVERSATION = "0ced630a-fc7b-4c0b-8cda-4a7660cea572"
-# invoke_agent Concierge ended 2026-10-16T19:52:03.780Z; evals run right after
-EVAL_TIME_NS = int(dt.datetime(2026, 10, 16, 19, 52, 5, tzinfo=dt.timezone.utc).timestamp() * 1e9)
+# End of invoke_agent Concierge: start 1792180313721999872 + duration 10058452345 ns
+EVAL_TIME_NS = 1792180313721999872 + 10058452345
 
 COMMON = {"gen_ai.conversation.id": CONVERSATION, "gen_ai.agent.name": "Concierge",
           "gen_ai.operation.name": "invoke_agent", "gen_ai.provider.name": "anthropic",
@@ -79,9 +79,9 @@ provider.add_log_record_processor(SimpleLogRecordProcessor(
     OTLPLogExporter(endpoint=endpoint, headers={"x-honeycomb-team": key})))
 logger = provider.get_logger("concierge.evaluations")
 
-for i, e in enumerate(EVALS):
+for e in EVALS:
     logger.emit(LogRecord(
-        timestamp=EVAL_TIME_NS + i * 1_000_000, observed_timestamp=time.time_ns(),
+        timestamp=EVAL_TIME_NS, observed_timestamp=time.time_ns(),
         trace_id=TRACE_ID, span_id=SPAN_ID, trace_flags=TraceFlags(TraceFlags.SAMPLED),
         event_name="gen_ai.evaluation.result", severity_number=SeverityNumber.INFO, severity_text="INFO",
         body=f"{e['gen_ai.evaluation.name']}: {e['gen_ai.evaluation.score.label']} "
