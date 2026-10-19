@@ -12,6 +12,7 @@ Every script sends OTLP/HTTP to Honeycomb with backdated timestamps. Nothing her
 | --- | --- | --- |
 | `card_auth_model.py`, `generate_baseline.py`, `generate_outliers.py` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
 | `card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py` | Earlier versions and one-off stories of the card-auth demo. | Legacy. Keep for reference. |
+| `concierge_sim.py` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R8, then sends. `--dry-run`, `--self-test`. | New. Not yet sent anywhere. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
 | `concierge_traffic.py` | Android Concierge chat, **one message per trace**. Provider 429 spike after a push campaign. | Prototype. Not the shape of the real app (see below). |
 | `emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. | In use. Fixed, see "Known pitfalls". |
 | `runs.log` | One line per backfill sent to `ai-in-finance`. Used to find free time windows. | Append only. |
