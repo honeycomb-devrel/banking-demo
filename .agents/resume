@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+# The scripts read .env at import time. Create it from the orb's environment
+# (project secrets) when it does not exist yet; never overwrite an existing file.
+if [ ! -f .env ] && [ -n "${HONEYCOMB_API_KEY:-}" ]; then
+  umask 077
+  {
+    echo "HONEYCOMB_API_KEY=${HONEYCOMB_API_KEY}"
+    [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] || echo "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
+    [ -z "${TRADING_HONEYCOMB_API_KEY:-}" ] || echo "TRADING_HONEYCOMB_API_KEY=${TRADING_HONEYCOMB_API_KEY}"
+  } > .env
+fi

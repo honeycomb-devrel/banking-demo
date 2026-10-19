@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+echo "==> Installing Python dependencies"
+start=$SECONDS
+python3 -m pip install --disable-pip-version-check --quiet -r requirements.txt
+echo "    done in $((SECONDS - start))s"
+
+echo "==> Checking imports"
+python3 - <<'PY'
+from opentelemetry._logs import LogRecord
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+PY
