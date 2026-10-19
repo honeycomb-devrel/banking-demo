@@ -3,6 +3,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Orb checkouts start shallow; the simulator work needs `git log` / `git blame`.
+if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+  echo "==> Fetching full git history"
+  git fetch --quiet --unshallow origin || echo "    (skipped: fetch failed)"
+fi
+
 echo "==> Installing Python dependencies"
 start=$SECONDS
 python3 -m pip install --disable-pip-version-check --quiet -r requirements.txt
@@ -14,4 +20,5 @@ from opentelemetry._logs import LogRecord
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter  # offline span checks
 PY

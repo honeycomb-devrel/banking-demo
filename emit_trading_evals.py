@@ -26,7 +26,9 @@ for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"
         os.environ.setdefault(k, v.strip("\"'"))
 
 JUDGE = {"evaluation.judge.type": "llm", "evaluation.judge.model": "claude-sonnet-4-5"}
-MODEL = {"gen_ai.agent.name": "Concierge", "gen_ai.operation.name": "invoke_agent",
+# No gen_ai.operation.name here: a log record that says "invoke_agent" is counted by Honeycomb's
+# conversation view as one more agent invocation (3 extra Concierge runs per target, at the same instant).
+MODEL = {"gen_ai.agent.name": "Concierge",
          "gen_ai.provider.name": "anthropic", "gen_ai.request.model": "claude-haiku-4-5-20251001"}
 
 TARGETS = {
