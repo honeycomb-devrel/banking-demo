@@ -6,7 +6,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import CHIPS, FLOWS, OUTCOMES, STEP_INTENT
+from .catalog import CHIPS, FLOWS, OUTCOMES, RUNAWAY_OUTCOME, STEP_INTENT
 from .customers import app_version
 from .evals import emit_evals
 from .runtime import INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
@@ -14,7 +14,8 @@ from .script import plan_for
 from .turn import Turn, msg_asst, msg_user
 
 
-def build_conv(c, t_start):
+def build_conv(c, t_start, scenario=None):
+    """scenario: RUNAWAY_FLOW makes a conversation of one valuation request that ends in the context overflow."""
     day = fmt_utc(t_start)[:10]
     dev = c["device"]
     ver = app_version(c, day)
@@ -41,8 +42,8 @@ def build_conv(c, t_start):
     weights = beats.flow_weights(t, c["pref"])
     if not c["trades"]:
         weights["trades"] *= .3
-    steps = []
-    while len(steps) < n:
+    steps = list(FLOWS[scenario]) if scenario else []
+    while not scenario and len(steps) < n:
         f = R.choices(list(weights), list(weights.values()))[0]
         fl = FLOWS[f] if (f != "trades" or c["trades"]) else FLOWS[f][:1]
         steps += fl
@@ -53,13 +54,16 @@ def build_conv(c, t_start):
     while i < len(steps):
         step = steps[i]
         plan = plan_for(step, c, conv, day)
-        w = beats.outcome_weights(t, ver, OUTCOMES)
-        o = R.choices(list(w), list(w.values()))[0]
-        p_to = beats.tool_timeout(t, plan["tool"])
-        if p_to and o == "ok" and R.random() < p_to:
-            o = "tool_timeout_failed" if R.random() < .4 else "tool_timeout_recovered"
-        if o.startswith("tool_timeout") and not plan["tool"]:
-            o = "ok"  # a timeout needs a tool call
+        if scenario:
+            o = RUNAWAY_OUTCOME
+        else:
+            w = beats.outcome_weights(t, ver, OUTCOMES)
+            o = R.choices(list(w), list(w.values()))[0]
+            p_to = beats.tool_timeout(t, plan["tool"])
+            if p_to and o == "ok" and R.random() < p_to:
+                o = "tool_timeout_failed" if R.random() < .4 else "tool_timeout_recovered"
+            if o.startswith("tool_timeout") and not plan["tool"]:
+                o = "ok"  # a timeout needs a tool call
         turn = Turn({}, conv, plan, o, t).run(tr, lg, cli_attrs)
         if o != "abandoned":
             emit_evals(turn)
@@ -74,6 +78,9 @@ def build_conv(c, t_start):
             log(lg, ft, "", SeverityNumber.UNSPECIFIED, {"event.name": "gen_ai.evaluation.result", **scr, "gen_ai.conversation.id": conv["id"],
                 "gen_ai.evaluation.name": "user_feedback", "gen_ai.evaluation.score.label": "down" if down else "up",
                 "gen_ai.evaluation.score.value": 0 if down else 1, "app.feedback.tapped_at_unix_nano": ft}, turn.client)
+        if scenario:
+            conv["runaway"] = turn.info
+            break  # the user gives up after the error
         if o == "abandoned" or (turn.error and R.random() < .5):
             break  # the user leaves
         if not turn.error:

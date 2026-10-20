@@ -1,7 +1,43 @@
 """What a customer says at each step of a flow, and what the agents answer (one `plan` per turn)."""
-from .customers import alloc, bullets
+import datetime as dt, random
+
+from .customers import alloc, bullets, holdings
 from .runtime import R, jd
 from .catalog import GENERAL_Q
+
+VALUATION_ASKS = ["What is each of my investments worth right now?", "Give me a valuation of every holding I have",
+                  "value all my assets one by one please", "I need current values for each position in my account",
+                  "Can you price everything I own, asset by asset?", "show me what every single holding is worth today"]
+VALUATION_QS = ["Value every asset the customer holds, one asset at a time, and report each valuation.",
+                "List the customer's assets, then get a valuation for each one.",
+                "The customer wants a current valuation of each holding. Go through all of their assets."]
+ANALYST = ["Consensus is hold; estimates were revised up slightly last quarter.", "Valuation is near its five-year average.",
+           "Trades at a small premium to peers on forward earnings.", "Liquidity is high; the bid-ask spread is tight.",
+           "Income is stable; the distribution has not changed in four quarters.", "Volatility is below the sector median."]
+
+
+def asset_valuation(h, day, depth):
+    """The JSON a single-asset valuation tool returns: the position, its tax lots and `depth` trading days of daily closes and volumes (252 days is 2,700 tokens, 520 days 5,500).
+    Prices, lots and notes come from the traffic random source, so no two results are the same."""
+    r = random.Random(R.getrandbits(64))
+    d, closes, p = dt.date.fromisoformat(day), [], h["price"]
+    days = depth + r.randint(0, 20)  # trading days of history, newest first, a random walk back from today's price
+    while len(closes) < days:
+        if d.weekday() < 5:
+            closes.append({"d": d.isoformat(), "c": round(p, 2), "v": r.randint(20_000, 9_000_000)})
+            p *= r.gauss(1, .004 if h["asset_class"] in ("Bonds", "Cash") else .013)
+        d -= dt.timedelta(days=1)
+    lots = [{"lot": i + 1, "acquired": (dt.date.fromisoformat(day) - dt.timedelta(days=r.randint(20, 1500))).isoformat(),
+             "quantity": r.randint(1, max(1, h["quantity"] // 2)), "cost_per_unit": round(h["price"] * r.uniform(.6, 1.3), 2)}
+            for i in range(r.randint(2, 10))]
+    value = round(h["quantity"] * h["price"], 2)
+    return jd({"symbol": h["symbol"], "name": h["name"], "asset_class": h["asset_class"], "as_of": day, "currency": "USD",
+               "quantity": h["quantity"], "price": h["price"], "market_value": value,
+               "cost_basis": round(sum(l["quantity"] * l["cost_per_unit"] for l in lots), 2),
+               "valuation": {"method": r.choice(["last_close", "mid_quote", "nav"]), "pe_ratio": round(r.uniform(6, 45), 1),
+                             "dividend_yield_pct": round(r.uniform(0, 5.5), 2), "beta": round(r.uniform(.3, 1.8), 2),
+                             "week52_low": round(h["price"] * r.uniform(.6, .95), 2), "week52_high": round(h["price"] * r.uniform(1.05, 1.5), 2)},
+               "lots": lots, "analyst_note": r.choice(ANALYST), "daily_closes": closes})
 
 
 def plan_for(step, c, conv, day):
@@ -75,6 +111,15 @@ def plan_for(step, c, conv, day):
                      f"Your {'deposit' if d == 'in' else 'withdrawal'} of ${amt:,.2f} was submitted.",
                      R.choice([f"Done. ${amt:,.2f} is on its way.", f"Your transfer of ${amt:,.2f} has been submitted."]),
                      "submit that transfer", {"transfer.step": "confirmed"})
+    if step == "valuation":
+        h = holdings(c, day)
+        p["holdings"] = h
+        p["history_days"] = 252 + random.Random(f"{c['id']}:history").randrange(270)  # how far back this customer's account goes
+        listing = [{k: x[k] for k in ("symbol", "name", "asset_class", "quantity")} for x in h]
+        total = sum(x["quantity"] * x["price"] for x in h)
+        return route("portfolio", R.choice(VALUATION_ASKS), R.choice(VALUATION_QS), "list_assets", {}, jd(listing),
+                     f"All {len(h)} assets are valued. Together they are worth ${total:,.2f}.",
+                     f"Your {len(h)} holdings are worth ${total:,.2f} in total.", "value your assets", {"portfolio.asset_count": len(h)})
     if step.startswith("rb_"):
         rb = conv.setdefault("rb", {})
         if step == "rb_start":

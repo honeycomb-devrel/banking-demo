@@ -3,7 +3,7 @@ from opentelemetry._logs import LogRecord, SeverityNumber
 from opentelemetry.trace import TraceFlags
 
 from . import beats
-from .catalog import BACKEND_VERSION, MODEL, PROVIDER
+from .catalog import BACKEND_VERSION, MODEL, PROVIDER, RUNAWAY_OUTCOME
 from .runtime import R, logger_for, ms
 
 
@@ -14,7 +14,9 @@ def emit_evals(turn):
     """Three evaluation records a few seconds after the Concierge run. No gen_ai.operation.name (README pitfall 1)."""
     o, p = turn.outcome, turn.plan
     ok = lambda lo, hi: round(R.uniform(lo, hi), 2)
-    if o == "tool_timeout_failed" and p["tool"]:
+    if o == RUNAWAY_OUTCOME:
+        comp, rel, hal = ok(0, .1), ok(.8, .95), 0.0
+    elif o == "tool_timeout_failed" and p["tool"]:
         comp, rel, hal = ok(0, .2), ok(.8, .95), 0.0
     elif o == "tool_timeout_recovered" and p["tool"]:
         comp, rel, hal = ok(.3, .5), ok(.8, .95), 0.0

@@ -4,6 +4,12 @@
 PROVIDER, MODEL = "anthropic", "claude-haiku-4-5-20251001"
 BACKEND_VERSION = "0.1.0-demo"
 TOOL_LIMIT_MS, APP_TIMEOUT_MS = 8000, 30000
+# Runaway valuation scenario. 200,000 tokens is the context window of the model. A single-asset valuation result is 2,700-5,500 tokens
+# (252-520 days of price history, depending on the account), so even the smallest portfolio (100 assets, at least 269,000 tokens of results)
+# carries more than the window: the specialist overflows it after 35-75 assets, whatever the asset count.
+CONTEXT_LIMIT_TOKENS = 200_000
+OVERFLOW_ERROR = "ContextWindowExceededError"
+RUNAWAY_FLOW, RUNAWAY_OUTCOME = "valuation", "context_overflow"  # a scenario of its own: not in START_FLOWS or OUTCOMES, so only beats start it
 
 FIRST = ["Dana", "Marcus", "Priya", "Jordan", "Elena", "Tomás", "Aisha", "Wei", "Chloe", "Omar", "Ingrid", "Sam",
          "Noor", "Luca", "Hannah", "Diego", "Mei", "Rafael", "Grace", "Yusuf", "Freya", "Andre", "Keiko", "Nadia"]
@@ -29,6 +35,10 @@ AGENTS = {"portfolio": ("PortfolioSpecialist", "portfolio-specialist", "ask_port
 TOOLS = {
     "get_portfolio_breakdown": ("portfolio-service", "GET", "/v1/portfolio/breakdown", "SELECT", "holdings",
                                 "SELECT asset_class, SUM(quantity * price)::float8 AS value FROM holdings GROUP BY asset_class ORDER BY value DESC", 40),
+    "list_assets": ("portfolio-service", "GET", "/v1/assets", "SELECT", "holdings",
+                    "SELECT symbol, name, asset_class, quantity FROM holdings ORDER BY symbol", 90),
+    "get_asset_valuation": ("portfolio-service", "GET", "/v1/assets/{symbol}/valuation", "SELECT", "price_history",
+                            "SELECT trade_date, close FROM price_history WHERE symbol = $1 ORDER BY trade_date DESC LIMIT 252", 110),
     "propose_rebalance": ("portfolio-service", "POST", "/v1/rebalance/proposals", "SELECT", "holdings",
                           "SELECT asset_class, symbol, quantity, price FROM holdings", 300),
     "apply_rebalance": ("portfolio-service", "POST", "/v1/rebalance/proposals/{id}/apply", "UPDATE", "holdings",
@@ -54,14 +64,15 @@ START_FLOWS = {"portfolio": .28, "trades": .18, "transfer": .14, "transfer_direc
 FLOWS = {"portfolio": ["portfolio"], "trades": ["trades_list", "trades_change", "trades_confirm"],
          "transfer": ["transfer_form", "transfer_amount", "transfer_confirm"],
          "transfer_direct": ["transfer_amount", "transfer_confirm"],
-         "rebalance": ["rb_start", "rb_risk", "rb_horizon", "rb_leave", "rb_confirm"], "general": ["general"]}
+         "rebalance": ["rb_start", "rb_risk", "rb_horizon", "rb_leave", "rb_confirm"], "general": ["general"],
+         RUNAWAY_FLOW: ["valuation"]}
 CHIPS = ("Show my portfolio", "Show my pending trades", "Transfer money", "Rebalance my portfolio", "Risk level:", "Time horizon:",
          "Leave alone:", "Leave nothing out")
 STEP_INTENT = {"portfolio": "portfolio", "trades_list": "pending trades", "trades_change": "change trade",
                "trades_confirm": "confirm trade", "transfer_form": "transfer form", "transfer_amount": "transfer amount",
                "transfer_confirm": "confirm transfer", "rb_start": "rebalance", "rb_risk": "rebalance: risk",
                "rb_horizon": "rebalance: horizon", "rb_leave": "rebalance: leave", "rb_confirm": "rebalance: confirm",
-               "general": "free question"}
+               "general": "free question", "valuation": "asset valuations"}
 OUTCOMES = [("ok", .86), ("slow_but_ok", .06), ("provider_429_retry", .03), ("tool_timeout_recovered", .02),
             ("tool_timeout_failed", .02), ("abandoned", .01)]
 GENERAL_Q = [("What is my dividend income this year?", "I can't see dividend history in this chat yet. Your brokerage statement lists dividends by month, and I can show your holdings if that helps."),

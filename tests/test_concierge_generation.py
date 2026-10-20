@@ -1,12 +1,12 @@
 """The Concierge conversation generator: what the data it builds must look like (README, OBJECTIVES.md O2-O6)."""
-import types
+import json, types
 from collections import defaultdict
 
 import pytest
 
 from common.timeutil import MIN, parse_utc
 from concierge import beats, catalog
-from concierge.customers import alloc, app_version, make_customers
+from concierge.customers import alloc, app_version, holdings, make_customers
 from concierge.runtime import LOGS, MS, R
 from concierge.script import plan_for
 from concierge.traffic import generate, schedule
@@ -233,6 +233,89 @@ class TestBeats:
         assert timeouts("pending trades", True) < .15  # another tool in the same window is untouched
 
 
+@pytest.fixture(scope="module")
+def story_sim():
+    """Three days with the runaway beat on (the normal traffic is light, to keep the run short)."""
+    beats.ACTIVE[:] = [beats.Beat("runaway", START, START + 3 * 24 * 60 * MIN, runaway=(5, 8))]
+    try:
+        return build(seed=9, hours=72, per_day=30)
+    finally:
+        beats.ACTIVE[:] = []
+
+
+class TestRunawayValuation:
+    """Issue #2: one turn whose context grows with every tool call until the model call is over the context limit."""
+
+    def runs(self, sim):
+        """(conversation, spans of its only trace) for each runaway conversation."""
+        traces = by_trace(sim.spans)
+        by_cid = {next(s["a"]["gen_ai.conversation.id"] for s in ss if s["name"] == "invoke_agent Concierge"): ss for ss in traces.values()}
+        return [(c, by_cid[c["id"]]) for c in sim.convs if "runaway" in c]
+
+    def test_the_beat_gates_the_scenario_and_the_story_has_it(self, story_sim):
+        assert any(b.runaway for b in beats.STORY)
+        assert self.runs(story_sim)
+        plain = build(seed=9, hours=24, per_day=30)  # no beat active
+        assert not [c for c in plain.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
+        assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}  # the plain-run outcome check stays as it is
+
+    def test_the_whole_run_passes_the_validator(self, story_sim):
+        assert validate(story_sim.spans, story_sim.logs, story_sim.lo, story_sim.hi) == []
+
+    def test_five_to_eight_runaway_conversations_a_day_spread_over_the_day(self, story_sim):
+        per_day = defaultdict(list)
+        for c, _ in self.runs(story_sim):
+            per_day[(c["turns"][0][0] - START) // (24 * 60 * MIN)].append((c["turns"][0][0] - START) / (60 * MIN) % 24)
+        assert sorted(per_day) == [0, 1, 2]
+        for hours in per_day.values():
+            assert 5 <= len(hours) <= 8
+            assert len({int(h // 4) for h in hours}) >= 3  # at least three of the six 4-hour slots, not one cluster
+
+    def test_input_tokens_grow_on_every_call_and_the_last_one_is_over_the_limit(self, story_sim):
+        for c, ss in self.runs(story_sim):
+            chats = sorted((s for s in ss if s["name"].startswith("chat") and s["a"]["gen_ai.agent.name"] == "PortfolioSpecialist"), key=lambda s: s["start"])
+            tokens = [s["a"]["gen_ai.usage.input_tokens"] for s in chats]
+            assert tokens == c["runaway"]["input_tokens"] and len(tokens) > 30
+            assert all(a < b for a, b in zip(tokens, tokens[1:]))
+            assert max(tokens[:-1]) <= catalog.CONTEXT_LIMIT_TOKENS < tokens[-1]
+            assert chats[-1]["err"] and not any(s["err"] for s in chats[:-1])
+
+    def test_the_overflow_error_travels_up_and_is_not_a_tool_timeout(self, story_sim):
+        for c, ss in self.runs(story_sim):
+            erred = {s["name"]: s["a"]["error.type"] for s in ss if s["err"] and "error.type" in s["a"]}
+            for name in ("invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", "invoke_agent Concierge", "POST /chat"):
+                assert erred[name] == catalog.OVERFLOW_ERROR
+            root = next(s for s in ss if s["pid"] is None)
+            assert root["err"] and root["a"]["error.type"] == "java.io.IOException"
+            assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
+            assert c["turns"][0][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
+            assert (root["end"] - root["start"]) / MS > 30_000  # no 30 s app timeout: the turn runs until the provider rejects it
+
+    def test_every_chat_span_can_be_priced_and_no_other_span_carries_cost(self, story_sim):
+        for _, ss in self.runs(story_sim):
+            for s in ss:
+                if s["a"].get("gen_ai.operation.name") == "chat":
+                    for key in ("gen_ai.response.model", "gen_ai.provider.name", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"):
+                        assert s["a"].get(key) is not None, (s["name"], key)
+                    assert len(s["a"]["gen_ai.input.messages"]) < 40_000  # the history is clipped on the span, not in the token count
+                else:
+                    assert not any(k.startswith("io.honeycomb.gen_ai.cost") for k in s["a"])
+
+    def test_asset_count_is_100_to_200_comes_from_the_listing_and_varies(self, story_sim):
+        counts = set()
+        for c, ss in self.runs(story_sim):
+            listing = next(s for s in ss if s["a"].get("gen_ai.tool.name") == "list_assets")
+            n = len(json.loads(listing["a"]["gen_ai.tool.call.result"]))
+            assert n == c["runaway"]["assets"] and 100 <= n <= 200
+            valued = [s["a"]["gen_ai.tool.call.arguments"] for s in ss if s["a"].get("gen_ai.tool.name") == "get_asset_valuation"]
+            assert len(valued) == len(set(valued)) == c["runaway"]["calls"] - 2  # one call is the listing, the last model call is the rejected one
+            counts.add(n)
+        assert len(counts) > 5
+
+    def test_ordinary_turns_stay_far_below_the_limit(self, sim):
+        assert max(s["a"]["gen_ai.usage.input_tokens"] for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"]) < catalog.CONTEXT_LIMIT_TOKENS / 20
+
+
 class TestCustomers:
     def test_app_version_follows_the_release_schedule_and_adoption_delay(self):
         c = {"adopt_delay": 3.9}  # three whole days after a release
@@ -251,6 +334,20 @@ class TestCustomers:
                 assert sum(a.values()) == 100 and min(a.values()) >= 1
                 assert a == alloc(c, day)
         assert any(alloc(c, "2026-10-10") != alloc(c, "2026-10-11") for c in cust)
+
+    def test_holdings_are_100_to_200_stable_by_symbol_and_drift_by_day(self):
+        R.seed(13)
+        cust = make_customers(20)
+        for c in cust:
+            a, b = holdings(c, "2026-10-10"), holdings(c, "2026-10-11")
+            assert a == holdings(c, "2026-10-10")
+            assert 100 <= len(a) <= 200 and 100 <= len(b) <= 200 and abs(len(a) - len(b)) <= 8
+            assert len({h["symbol"] for h in a}) == len(a)
+            k = min(len(a), len(b))
+            assert [h["symbol"] for h in a[:k]] == [h["symbol"] for h in b[:k]]
+            assert [h["price"] for h in a[:k]] != [h["price"] for h in b[:k]]
+        assert len({len(holdings(c, "2026-10-10")) for c in cust}) > 5
+        assert not set.intersection(*({h["symbol"] for h in holdings(c, "2026-10-10")} for c in cust[:3]))
 
     def test_customers_are_distinct_people(self):
         R.seed(12)

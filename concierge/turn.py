@@ -2,9 +2,11 @@
 from opentelemetry._logs import SeverityNumber
 from opentelemetry.trace import Status, StatusCode
 
+from common.timeutil import fmt_utc
 from . import beats
-from .catalog import AGENTS, APP_TIMEOUT_MS, MODEL, PROVIDER, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
+from .script import asset_valuation
 
 
 def msg_user(t): return {"role": "user", "parts": [{"type": "text", "content": t}]}
@@ -14,21 +16,33 @@ def msg_resp(i, r): return {"role": "user", "parts": [{"type": "tool_call_respon
 def out_of(m, reason): return [{**m, "finish_reason": reason}]
 
 
+def clip(msgs, chars, cap=32_000):
+    """Messages as recorded on a span. A runaway history is megabytes, so past `cap` characters keep the first message and the newest
+    ones, with a note of what was left out. chars[i] is the serialized length of msgs[i]."""
+    i, used = len(msgs), chars[0]
+    while i > 1 and used + chars[i - 1] <= cap:
+        i -= 1; used += chars[i]
+    if i <= 1:
+        return msgs
+    return [msgs[0], msg_user(f"[{i - 1} earlier messages ({sum(chars[1:i])} characters) are not recorded on this span]")] + msgs[i:]
+
+
 class Turn:
     def __init__(self, cx, conv, plan, outcome, t0):
         self.cx, self.conv, self.plan, self.outcome, self.t0 = cx, conv, plan, outcome, t0
         self.cutoff = t0 + ms(APP_TIMEOUT_MS)
         self.base = {"gen_ai.conversation.id": conv["id"], "gen_ai.provider.name": PROVIDER,
                      "app.customer.id": conv["cust"]["id"],
-                     "app.scenario": "timeout" if outcome.startswith("tool_timeout") else "normal"}
+                     "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME else "normal"}
         self.chats = 0
 
-    def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False):
-        """One model call. rl: first attempt gets HTTP 429 and is retried. stall: provider hangs until the caller gives up."""
+    def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False, in_tok=None, fail=None):
+        """One model call. rl: first attempt gets HTTP 429 and is retried. stall: provider hangs until the caller gives up.
+        in_tok: input tokens when msgs_in is only the part of the history that is recorded. fail: (message, type) of an HTTP 400 answer."""
         tr = tracer(svc)
         slow *= beats.chat_slow(self.t0)
         out_tok = tok(jd(out))
-        in_tok = overhead + tok(jd(msgs_in))
+        in_tok = in_tok or overhead + tok(jd(msgs_in))
         a = {**self.base, "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent, "gen_ai.request.model": MODEL,
              "gen_ai.response.model": MODEL, "gen_ai.request.stream": True, "gen_ai.input.messages": jd(msgs_in)}
         sp = start(tr, f"chat {MODEL}", CLIENT, parent, s, a)
@@ -36,6 +50,13 @@ class Turn:
             e = end(sp, self.cutoff - ms(8), "request aborted by caller", "AbortError")
             return e
         t = s
+        if fail:  # the provider rejects the request before it generates anything: no output, but the input was counted
+            e = s + ms(R.uniform(400, 900))
+            leaf(tr, "POST", CLIENT, sp, s + ms(2), e - ms(2), {"http.request.method": "POST", "server.address": "api.anthropic.com",
+                                                               "http.response.status_code": 400}, fail[0], "400")
+            sp.set_attributes({"gen_ai.usage.input_tokens": in_tok, "gen_ai.usage.output_tokens": 0,
+                               "gen_ai.usage.cache_read.input_tokens": 0, "gen_ai.usage.cache_creation.input_tokens": 0})
+            return end(sp, e, *fail)
         if rl:
             a1 = ms(R.uniform(60, 150)); backoff = ms(R.uniform(500, 1500))
             leaf(tr, "POST", CLIENT, sp, s + ms(2), s + ms(2) + a1,
@@ -65,6 +86,7 @@ class Turn:
         abandoned = outcome == "abandoned"
         failed = outcome == "tool_timeout_failed" and has_tool
         timeout = outcome.startswith("tool_timeout") and has_tool
+        runaway = outcome == RUNAWAY_OUTCOME
         keys = ["conc1"] + (["spec1"] if p["agent"] else []) + (["spec2"] if has_tool else []) + (["conc2"] if p["agent"] else [])
         rl_key = R.choice(keys) if outcome == "provider_429_retry" else None
         slow_chat = 4.0 if outcome == "slow_but_ok" and not has_tool else 1.0
@@ -112,6 +134,8 @@ class Turn:
                 if not has_tool:
                     t = self.chat(sname, aname, spec, t, [msg_user(p["question"])], out_of(msg_asst(p["spec_answer"]), "end_turn"),
                                   "end_turn", spec_over, rl_key == "spec1", slow=slow_chat)
+                elif runaway:
+                    t, err = self.runaway(sname, aname, spec, t, spec_over)
                 else:
                     tcall_id = toolu()
                     tcall = msg_call(tcall_id, p["tool"], p["args"])
@@ -150,9 +174,9 @@ class Turn:
                 conc.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(answer), "end_turn")))
                 t += ms(R.uniform(1, 3)); end(conc, t)
             t += ms(R.uniform(1, 4))
-            end(api, t, *(("Backend reported an error", "ToolTimeoutError") if err else ()))
+            end(api, t, *(("Backend reported an error", err[1]) if err else ()))
             e = t + net() + ms(R.uniform(15, 60))
-            cerr = ('Backend reported an error: {"message":"Something went wrong…","type":"ToolTimeoutError"}', "java.io.IOException") if err else None
+            cerr = (f'Backend reported an error: {{"message":"Something went wrong…","type":"{err[1]}"}}', "java.io.IOException") if err else None
         if cerr:
             cli.set_attribute("error.type", cerr[1])
             cli.set_status(Status(StatusCode.ERROR, cerr[0]))
@@ -166,9 +190,39 @@ class Turn:
         self.answered = not cerr
         return self
 
-    def tool(self, sname, aname, spec, s, call_id, timeout):
-        """execute_tool in the specialist -> CLIENT call -> tool backend SERVER span -> DB span. Returns (end, error)."""
-        p, outcome = self.plan, self.outcome
+    def runaway(self, sname, aname, spec, t, over):
+        """The specialist lists the customer's assets, then values them one tool call at a time. Every result stays in the context and
+        every model call sends all of it again, so input tokens climb until a call is over CONTEXT_LIMIT_TOKENS and the provider
+        rejects it. Returns (end, (message, type)); the error travels up like a tool timeout does."""
+        p = self.plan
+        first = msg_user(p["question"])
+        msgs, chars, ctx = [first], [len(jd(first))], tok(jd(first))  # ctx: tokens of the messages so far, without the fixed overhead
+        calls = [("list_assets", {}, p["result"], p["srv"])] + [
+            ("get_asset_valuation", {"symbol": h["symbol"]}, asset_valuation(h, fmt_utc(self.t0)[:10], p["history_days"]), {"asset.symbol": h["symbol"]}) for h in p["holdings"]]
+        self.info = {"assets": len(p["holdings"]), "calls": 0, "input_tokens": []}
+        for step in calls + [None]:  # None: the final answer, if the context ever survived every asset
+            in_tok = over + ctx
+            fail = (f"prompt is too long: {in_tok} tokens > {CONTEXT_LIMIT_TOKENS} maximum", OVERFLOW_ERROR) if in_tok > CONTEXT_LIMIT_TOKENS else None
+            if step:
+                name, args, result, srv = step
+                call_id = toolu(); call = msg_call(call_id, name, args)
+                reply, reason = out_of(call, "tool_use"), "tool_use"
+            else:
+                reply, reason = out_of(msg_asst(p["spec_answer"]), "end_turn"), "end_turn"
+            # model calls get slower with the size of the prompt: about 1 s per 80k tokens on top of the usual latency
+            t = self.chat(sname, aname, spec, t, clip(msgs, chars), reply, reason, over, slow=1 + in_tok / 80_000, in_tok=in_tok, fail=fail)
+            self.info["calls"] += 1; self.info["input_tokens"].append(in_tok)
+            if fail or not step:
+                return t, fail
+            t, _ = self.tool(sname, aname, spec, t + ms(1), call_id, False, {"tool": name, "args": args, "result": result, "srv": srv})
+            for m in (call, msg_resp(call_id, result)):
+                msgs.append(m); chars.append(len(jd(m)))
+            ctx += tok(jd(call)) + tok(result)
+
+    def tool(self, sname, aname, spec, s, call_id, timeout, p=None):
+        """execute_tool in the specialist -> CLIENT call -> tool backend SERVER span -> DB span. Returns (end, error).
+        p: the call to make (tool, args, result, srv); default is the tool of the turn's plan."""
+        p, outcome = p or self.plan, self.outcome
         svc, method, route_, op, table, stmt, median = TOOLS[p["tool"]]
         if timeout:
             d = ms(TOOL_LIMIT_MS + R.uniform(5, 25))

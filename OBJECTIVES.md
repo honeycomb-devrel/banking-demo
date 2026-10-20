@@ -95,6 +95,13 @@ Use the `honeycomb-mcp` tools on the new environment.
 - Add a small live mode that sends a trickle of fresh conversations during the event, so the data reaches "now". This is optional; do it last.
 - Done when: every story in `BOOTH.md` works in the new environment from a cold browser.
 
+## O10. Runaway tool-call scenario (issue #2)
+
+- One turn whose context and cost grow with every tool call until the context window is exceeded and the agent fails with `ContextWindowExceededError`. 5-8 a day with `--story`. Details in `README.md`.
+- Done when: `python3 -m pytest` is green, a story dry run lists the runaway conversations with asset count, growing input tokens and the error,
+  and (with the user's go-ahead) a real send shows `io.honeycomb.gen_ai.cost.estimated_total_cost` far above a normal `chat` call and
+  `gen_ai.usage.input_tokens` above 1,503. Status: code done; the one-day story send is open.
+
 ## Later / open questions
 
 - Clean up the legacy `legacy/card_auth_traffic*.py` scripts once the card-auth demo no longer needs them.

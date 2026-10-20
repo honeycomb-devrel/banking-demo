@@ -23,7 +23,7 @@ def main(argv=None):
     ap.add_argument("--no-story", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
-    start, total, sent = parse_utc(a.start), [0, 0, 0], []
+    start, total, sent = parse_utc(a.start), [0, 0, 0, 0], []
     for i in range(a.days):
         s, e = start + i * 24 * 60 * MIN, start + (i + 1) * 24 * 60 * MIN
         if not a.dry_run and a.env_name and runlog.find_overlap(a.env_name, s, e):
@@ -36,10 +36,10 @@ def main(argv=None):
         n = cli.main(args)
         total = [x + y for x, y in zip(total, n)]
         sent.append((fmt_utc(s)[:10], *n))
-    print("\nper day (date, conversations, spans, log records):")
+    print("\nper day (date, conversations, spans, log records, runaway conversations):")
     for row in sent:
         print("  ", *row)
-    print(f"total: {total[0]} conversations, {total[1]} spans, {total[2]} log records, {total[1] + total[2]} events")
+    print(f"total: {total[0]} conversations ({total[3]} runaway), {total[1]} spans, {total[2]} log records, {total[1] + total[2]} events")
 
 
 if __name__ == "__main__":

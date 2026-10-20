@@ -45,6 +45,14 @@ def test_dry_run_checks_and_reports_but_sends_and_records_nothing(sent, capsys):
     assert sent == [] and runs_log() == ""
 
 
+def test_story_dry_run_lists_the_runaway_conversations_and_without_story_there_are_none(sent, capsys):
+    day = ["--start", "2026-09-22T04:00Z", "--hours", "24", "--per-day", "30", "--dry-run"]
+    n = cli.main([*day, "--story"])
+    out = capsys.readouterr().out
+    assert 5 <= n[3] <= 8 and "runaway conversations (context limit 200,000 tokens)" in out and out.count("(ContextWindowExceededError)") == n[3]
+    assert cli.main(day)[3] == 0 and "runaway" not in capsys.readouterr().out
+
+
 def test_start_is_required():
     with pytest.raises(SystemExit) as e:
         cli.main(["--dry-run"])

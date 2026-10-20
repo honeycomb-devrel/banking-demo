@@ -36,7 +36,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R8 and `collect()`. |
 | `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. |
-| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores. `STORY` is the 2026-09-22..10-06 story. Off unless `--story`. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` is the 2026-09-22..10-06 story. Off unless `--story`. |
 | `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. |
 
 ## Tests
@@ -52,7 +52,7 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 | File | Checks |
 | --- | --- |
 | `test_validate.py` | Each rule R1-R8 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min). |
-| `test_concierge_generation.py` | A 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned); evaluation records point at their `invoke_agent` span and follow the outcome; customers, app versions and the volume shape. |
+| `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned); evaluation records point at their `invoke_agent` span and follow the outcome; customers, app versions and the volume shape. |
 | `test_concierge_cli.py` | The guards before a send (1 h rule, `--env-name`, key, never `trading-system-app`, no overlap with `runs.log`), what is written to `runs.log`, and that a rejected batch stops the run. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, and both command lines. |
 | `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span. |
@@ -62,6 +62,28 @@ GitHub Actions (`.github/workflows/tests.yml`) runs the same `pytest` on every p
 
 When you change a generator, run the tests, then `--dry-run` and read the plan. A new validator rule needs a
 passing case and a failing case in `test_validate.py`.
+
+### Runaway valuation scenario (issue #2)
+
+A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) starts 5-8 conversations per 24 h at random times of the day. Each one
+is a single turn: "what is each of my investments worth?". The Concierge asks `PortfolioSpecialist`, which only has `list_assets` and
+`get_asset_valuation` (one asset per call). It lists the customer's 100-200 assets (`customers.holdings`), then values them one by one.
+Every result stays in the context and every `chat` call sends it all again, so `gen_ai.usage.input_tokens` climbs from about 650.
+
+| Setting | Value | Where |
+| --- | --- | --- |
+| Context window | 200,000 tokens (`CONTEXT_LIMIT_TOKENS`) | `catalog.py` |
+| One valuation result | 2,700-5,500 tokens (252-520 days of closes, set per customer) | `script.asset_valuation` |
+| Smallest portfolio | 100 assets = at least 269,000 tokens of results | so every runaway turn overflows, after 35-75 assets |
+| Overflow | the model call with input over the limit gets HTTP 400, `error.type` `ContextWindowExceededError`; the error goes up through `invoke_agent PortfolioSpecialist`, `execute_tool ask_portfolio_specialist`, `invoke_agent Concierge` and `POST /chat` | `turn.Turn.runaway` |
+| Client | The root `POST` ends with `java.io.IOException` and the type in its message, like a failed timeout. The turn runs 1.5-3 min, so the 30 s app timeout does not apply (that is the `abandoned` outcome); R1 caps any span at 10 min. | |
+
+- Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
+- Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent` and
+  `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`).
+- `gen_ai.input.messages` on these `chat` spans keeps the first message and the newest ones within 32,000 characters and says how many
+  messages it left out. The token counts are those of the whole history.
+- The dry run prints each runaway conversation: asset count, model calls, input tokens at the start, middle and end, and the duration.
 
 ## The current goal
 
@@ -108,7 +130,7 @@ concierge-android   POST                                     CLIENT root, ends w
 - Inputs: chips ("Show my portfolio", "Show my pending trades", "Transfer money", "Rebalance my portfolio")
   and free text ("Add $400.00 to my account.").
 - `gen_ai.input.messages` carries the full history on every call. Later turns are bigger.
-- `app.scenario` is `normal` or `timeout`. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
+- `app.scenario` is `normal`, `timeout` or `context_overflow`. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
   It happens in two ways: the agent recovers and still answers, or the error bubbles up to the root and the user sees "Something went wrong…".
 - Evaluation scores (`completeness`, `relevance`, `hallucination`) are `gen_ai.evaluation.result` log records tied to an `invoke_agent` span.
 
@@ -139,6 +161,9 @@ Rules for the generator:
 - A child span never ends after its parent. A parent ends when its last child ends, plus a small amount of work.
 - One `invoke_agent` per agent per turn. A second one is allowed only for a real retry, and it must start after the first one ends.
 - A timeout is the tool's time limit (8000 ms), not the length of the turn. Spans after it start after it.
+
+**3. A runaway history does not fit in a span attribute.** A full history of 60 tool results is about 800 kB, repeated on every call.
+The generator clips `gen_ai.input.messages` (see "Runaway valuation scenario"); the token counts are not clipped.
 
 ## Future-dated events (finding from issue #1)
 

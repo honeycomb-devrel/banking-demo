@@ -21,6 +21,7 @@ class Beat:
     tool_slow: dict = field(default_factory=dict)         # tool -> latency factor
     chat_slow: float = 1.0                                # model call latency
     hallucination: float = None                           # chance a direct answer is scored as unsupported (absolute)
+    runaway: tuple = None                                 # (min, max) runaway valuation conversations per 24 h inside the window
 
 
 def B(name, start, end, **kw): return Beat(name, parse_utc(start), parse_utc(end), **kw)
@@ -41,6 +42,7 @@ STORY = [
     B("trades-service slow", "2026-10-05T18:00Z", "2026-10-05T20:30Z",
       tool_timeout={"list_pending_trades": .25, "propose_trade_change": .25, "apply_trade_change": .25},
       tool_slow={"list_pending_trades": 40, "propose_trade_change": 60, "apply_trade_change": 40}),
+    B("runaway valuation tool calls", "2026-09-22T04:00Z", "2026-10-06T04:00Z", runaway=(5, 8)),
 ]
 
 
@@ -93,3 +95,8 @@ def chat_slow(t):
 
 def hallucination(t, default):
     return next((b.hallucination for b in _at(t) if b.hallucination is not None), default)
+
+
+def runaway_per_day(t):
+    """(min, max) runaway valuation conversations per 24 h at time t, or None when no beat asks for them."""
+    return next((b.runaway for b in _at(t) if b.runaway), None)

@@ -7,6 +7,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from common import env, runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import beats, runtime
+from .catalog import CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
 from .runtime import LOGS, SPANS
 from .traffic import generate
 from .validate import collect, validate
@@ -17,6 +18,9 @@ def report(convs, spans, start, endt):
     print("spans by service:", dict(Counter(s['svc'] for s in spans).most_common()))
     print("turn outcomes:", dict(Counter(t[4] for c in convs for t in c['turns']).most_common()))
     print("conversations per day (UTC):", dict(sorted(Counter(fmt_utc(c['turns'][0][0])[:10] for c in convs).items())))
+    runaway = [c for c in convs if "runaway" in c]
+    if runaway:
+        print("runaway conversations per day (UTC):", dict(sorted(Counter(fmt_utc(c['turns'][0][0])[:10] for c in runaway).items())))
     allt = [t for c in convs for t in c["turns"]]
     print(f"distinct user messages: {len({t[5] for t in allt})}/{len(allt)}   distinct answers: {len({t[6] for t in allt if t[6]})}/{len([t for t in allt if t[6]])}")
     print("\nfirst 20 conversations (turn, start, intent, input, outcome, duration):")
@@ -25,6 +29,19 @@ def report(convs, spans, start, endt):
         print(f"- {c['id'][:8]} {cu['name']}, {cu['device'][1]}, {c['conn']}")
         for i, (s, e, intent, kind, o, user, _) in enumerate(c["turns"], 1):
             print(f"    t{i} {fmt_utc(s)[11:]} {intent:<18} {kind:<4} {o:<24} {(e - s) / 1e9:5.1f}s  {user[:48]!r}")
+
+
+def report_runaway(convs):
+    """Each runaway conversation: its asset count, the model calls before the overflow and how the input tokens grew."""
+    runaway = [c for c in convs if "runaway" in c]
+    if not runaway:
+        return
+    print(f"\nrunaway conversations (context limit {CONTEXT_LIMIT_TOKENS:,} tokens):")
+    for c in runaway:
+        r, (s, e, *_) = c["runaway"], c["turns"][0]
+        toks = r["input_tokens"]
+        print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(s)[5:16]}  assets {r['assets']:>3}  model calls {r['calls']:>3}  "
+              f"input tokens {toks[0]:,} -> {toks[len(toks) // 2]:,} -> {toks[-1]:,}  {c['turns'][0][4]} ({OVERFLOW_ERROR})  {(e - s) / 1e9:.0f}s")
 
 
 def send(key):
@@ -71,6 +88,7 @@ def main(argv=None):
     spans, logs = collect()
     errs = validate(spans, logs, start, endt)
     report(convs, spans, start, endt)
+    report_runaway(convs)
     if errs:
         print(f"\nVALIDATION FAILED ({len(errs)}):")
         for e in errs[:20]:
@@ -78,10 +96,10 @@ def main(argv=None):
         raise SystemExit(1)
     print("\nvalidation passed (rules R1-R8)")
     if a.dry_run:
-        return len(convs), len(spans), len(LOGS.get_finished_logs())
+        return len(convs), len(spans), len(LOGS.get_finished_logs()), sum("runaway" in c for c in convs)
     n_logs = len(LOGS.get_finished_logs())
     send(key)
     summary = f"run_id={runtime.RUN_ID} env={a.env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)}"
     print(summary)
     runlog.log_run("concierge-sim", summary)
-    return len(convs), len(spans), n_logs
+    return len(convs), len(spans), n_logs, sum("runaway" in c for c in convs)

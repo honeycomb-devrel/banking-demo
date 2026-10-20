@@ -43,4 +43,34 @@ def alloc(c, day):
     return a
 
 
+ASSET_WORDS = ["Northwind", "Harbor", "Summit", "Cedar", "Atlas", "Meridian", "Ironbridge", "Bluefin", "Oakridge", "Lumen", "Granite",
+               "Pioneer", "Sterling", "Evergreen", "Crescent", "Vanguard Row", "Redwood", "Tidewater", "Kestrel", "Foxglove"]
+ASSET_KINDS = {"Stocks": ("EQ", ["Holdings", "Systems", "Industries", "Labs", "Energy", "Foods"], (15, 420), (1, 400)),
+               "Bonds": ("BD", ["Treasury 5Y", "Corporate Bond", "Municipal Bond", "Bond Fund"], (82, 108), (10, 300)),
+               "Real Estate": ("RE", ["REIT", "Property Trust", "Realty Income"], (25, 160), (5, 250)),
+               "Cash": ("MM", ["Money Market", "Cash Reserve"], (1, 1), (200, 5000))}
+
+
+def holdings(c, day):
+    """The customer's 100-200 positions on `day`: the same symbols and order every day, prices and quantities drift, a few
+    positions open or close (the count moves by up to 4 and stays in 100-200)."""
+    base = random.Random(f"{c['id']}:holdings")  # does not touch R, so the customer pool is the same with or without this
+    size = base.randint(100, 200)
+    classes, weights = list(c["alloc"]), list(c["alloc"].values())
+    out, used = [], set()
+    while len(out) < 200:
+        cls = base.choices(classes, weights)[0]
+        suffix, kinds, (plo, phi), (qlo, qhi) = ASSET_KINDS[cls]
+        sym = "".join(base.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(base.choice([3, 4]))) + "-" + suffix
+        if sym in used or "MOOV" in sym:
+            continue
+        used.add(sym)
+        out.append({"symbol": sym, "name": f"{base.choice(ASSET_WORDS)} {base.choice(kinds)}", "asset_class": cls,
+                    "quantity": base.randint(qlo, qhi), "price": base.uniform(plo, phi)})
+    drift = random.Random(f"{c['id']}:{day}:holdings")
+    n = min(200, max(100, size + drift.randint(-4, 4)))
+    return [{**h, "quantity": max(1, h["quantity"] + drift.randint(-2, 2)) if h["asset_class"] != "Cash" else h["quantity"],
+             "price": round(h["price"] * drift.gauss(1, .02 if h["asset_class"] in ("Stocks", "Real Estate") else .002), 2)} for h in out[:n]]
+
+
 def bullets(a): return "\n".join(f"- **{k}: {v}%**" for k, v in a.items())
