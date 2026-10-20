@@ -100,7 +100,7 @@ Use the `honeycomb-mcp` tools on the new environment.
 - One turn whose context and cost grow with every tool call until the context window is exceeded and the agent fails with `ContextWindowExceededError`. 5-8 a day with `--story`. Details in `README.md`.
 - Done when: `python3 -m pytest` is green, a story dry run lists the runaway conversations with asset count, growing input tokens and the error,
   and (with the user's go-ahead) a real send shows `io.honeycomb.gen_ai.cost.estimated_total_cost` far above a normal `chat` call and
-  `gen_ai.usage.input_tokens` above 1,503. Status: code done; the one-day story send is open.
+  `gen_ai.usage.input_tokens` above 1,503. Status: code done; four 6 h trial runs (2026-10-08, 10-09, 10-12, 10-14, see `runs.log`) reached the simulation environment and were priced as expected; the one-day story send is open.
 
 ## Later / open questions
 
