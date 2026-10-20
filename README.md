@@ -138,6 +138,42 @@ Rules for the generator:
 - One `invoke_agent` per agent per turn. A second one is allowed only for a real retry, and it must start after the first one ends.
 - A timeout is the tool's time limit (8000 ms), not the length of the turn. Spans after it start after it.
 
+## Future-dated events (finding from issue #1)
+
+Question: can we send events with future timestamps, so a demo is prepared ahead of time and the events appear when their time arrives?
+
+**Honeycomb cannot hold them.** Tested on 2026-10-20 in the simulation environment with single spans, OTLP log records and Events API items:
+
+| Timestamp ahead of arrival | Result |
+| --- | --- |
+| Up to 60 min | Accepted (200, or 202 per item) and kept at its own time. |
+| 61 min or more (tested up to 10 years) | Accepted with the same response, but the timestamp is **silently replaced with the arrival time**. |
+
+- No error or warning is returned. Traces, logs and the Events API behave the same.
+- An event kept at a future time is hidden from "last N" views (they end at now). It shows in any query whose end time is later than now.
+- Past data is kept: events 7 and 30 days old kept their own time.
+- Not tested: the trace view, the conversation view, what the clamp does to a multi-span trace, and events older than 30 days.
+
+**Rule:** never send a span or log record with a timestamp later than now + 50 min. Send demo data before its time and Honeycomb stores it at the wrong time, with no way to see or undo that.
+
+**Recommended design (not built yet):**
+
+1. Build and validate a batch as today (R1-R8), but store it instead of sending it: one SQLite row per trace (one turn, all services) with its 3 evaluation records, and a `release_at` time.
+2. `release_at` is the latest end time in that unit, including the evaluation records. A trace that crosses the release time is released whole, never span by span.
+3. A release command sends every unit that is due, then marks it released after a 200. An optional `--lead-min` (at most 50) sends units that many minutes early.
+4. If the release command is down, the next run sends all due units with their original timestamps. They arrive late but look the same in Honeycomb.
+
+**Rule changes it needs:**
+
+- The "end at least 1 h before now" rule stays for send-now backfills. A stored batch must instead start at or after now.
+- `runs.log` gets a `pending` line (with `env=`, `run.id`, `window=`) so the window is not generated twice, plus `released` and `cancelled` lines. A cancelled run must not block its window.
+- R1 must also check log records. Evaluation records are timed 2-8 s after the span they score and can pass the window end.
+- R6 (idle gap) is checked on the full batch before it is split into units.
+
+**Code that would change:** `concierge/cli.py`, `common/runlog.py`, `concierge/validate.py`, and a new store module. Full write-up: [issue #1](https://github.com/krimple/ai-in-finance-demo/issues/1#issuecomment-6292933415).
+
+Test leftover: the dataset `zz-future-ts-test` is still in the simulation environment. It is delete protected; delete it in the Honeycomb UI.
+
 ## Setup
 
 ```bash
