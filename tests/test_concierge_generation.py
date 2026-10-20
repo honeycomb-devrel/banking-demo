@@ -286,7 +286,7 @@ class TestRunawayValuation:
             for name in ("invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", "invoke_agent Concierge", "POST /chat"):
                 assert erred[name] == catalog.OVERFLOW_ERROR
             root = next(s for s in ss if s["pid"] is None)
-            assert root["err"] and root["a"]["error.type"] == "java.io.IOException"
+            assert root["err"] and root["a"]["error.type"] == catalog.OVERFLOW_ERROR
             assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
             assert c["turns"][0][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
             assert (root["end"] - root["start"]) / MS > 30_000  # no 30 s app timeout: the turn runs until the provider rejects it

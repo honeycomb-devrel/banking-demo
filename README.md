@@ -76,7 +76,7 @@ Every result stays in the context and every `chat` call sends it all again, so `
 | One valuation result | 2,700-5,500 tokens (252-520 days of closes, set per customer) | `script.asset_valuation` |
 | Smallest portfolio | 100 assets = at least 269,000 tokens of results | so every runaway turn overflows, after 35-75 assets |
 | Overflow | the model call with input over the limit gets HTTP 400, `error.type` `ContextWindowExceededError`; the error goes up through `invoke_agent PortfolioSpecialist`, `execute_tool ask_portfolio_specialist`, `invoke_agent Concierge` and `POST /chat` | `turn.Turn.runaway` |
-| Client | The root `POST` ends with `java.io.IOException` and the type in its message, like a failed timeout. The turn runs 1.5-3 min, so the 30 s app timeout does not apply (that is the `abandoned` outcome); R1 caps any span at 10 min. | |
+| Client | The root `POST` ends with `error.type` `ContextWindowExceededError` (a failed timeout stays `java.io.IOException`). The turn runs 1.5-3 min, so the 30 s app timeout does not apply (that is the `abandoned` outcome); R1 caps any span at 10 min. | |
 
 - Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent` and

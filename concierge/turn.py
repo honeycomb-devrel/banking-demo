@@ -178,7 +178,7 @@ class Turn:
             e = t + net() + ms(R.uniform(15, 60))
             cerr = (f'Backend reported an error: {{"message":"Something went wrong…","type":"{err[1]}"}}', "java.io.IOException") if err else None
         if cerr:
-            cli.set_attribute("error.type", cerr[1])
+            cli.set_attribute("error.type", OVERFLOW_ERROR if runaway else cerr[1])  # a failed timeout stays IOException, as the app reports it
             cli.set_status(Status(StatusCode.ERROR, cerr[0]))
             cli.add_event("exception", {"exception.type": "java.io.IOException" if err else cerr[1], "exception.message": cerr[0]}, timestamp=e)
             log(lg_cli, e, "chat request failed: IOException", SeverityNumber.ERROR, {"app.screen.name": "MainActivity"}, cli)
