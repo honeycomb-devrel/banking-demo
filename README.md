@@ -8,16 +8,58 @@ Every script sends OTLP/HTTP to Honeycomb with backdated timestamps. Nothing her
 
 ## What is in this repo
 
+Run every command from the repo root. Each entry point is a module (`python3 -m ...`).
+
 | Path | What it does | Status |
 | --- | --- | --- |
-| `card_auth_model.py`, `generate_baseline.py`, `generate_outliers.py` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
-| `card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py` | Earlier versions and one-off stories of the card-auth demo. | Legacy. Keep for reference. |
-| `concierge_sim.py` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R8, then sends. `--dry-run`, `--self-test`. | New. Not yet sent anywhere. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
-| `concierge_traffic.py` | Android Concierge chat, **one message per trace**. Provider 429 spike after a push campaign. | Prototype. Not the shape of the real app (see below). |
-| `emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. | In use. Fixed, see "Known pitfalls". |
-| `runs.log` | One line per backfill sent to `ai-in-finance`. Used to find free time windows. | Append only. |
+| `card_auth/` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. `model.py` is the shared model, `baseline.py` and `outliers.py` are the command lines. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
+| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R8, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | New. Not yet sent anywhere. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
+| `tools/emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. Run with `python3 -m tools.emit_trading_evals <target>`. | In use. Fixed, see "Known pitfalls". |
+| `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`). | In use. |
+| `legacy/` | Earlier versions and one-off stories of the card-auth demo (`card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py`) and the one-message-per-trace Concierge prototype (`concierge_traffic.py`, not the shape of the real app, see below). Run as `python3 -m legacy.<name>`. Most have no `--dry-run` and send as soon as they run. | Legacy. Keep for reference. No tests. |
+| `tests/` | The test suite. See "Tests". | In use. |
+| `runs.log` | One line per backfill sent. Used to find free time windows. | Append only. |
 | `.agents/setup`, `.agents/resume` | Orb setup (pip install, import check) and `.env` creation from orb secrets. | See "Orb setup". |
 | `OBJECTIVES.md` | Planned work, in order, with acceptance checks. | Start here for the next task. |
+
+### Concierge package
+
+| Module | Owns |
+| --- | --- |
+| `catalog.py` | Constants and static data: model, services, tools, devices, flows, outcome weights. |
+| `runtime.py` | State of one run (random source `R`, in-memory exporters, providers) and the span helpers `start`, `end`, `leaf`, `log`. |
+| `customers.py` | Customers: device, portfolio, habits, app version by day. |
+| `script.py` | What a customer says at each step and what the agents answer (`plan_for`). |
+| `turn.py` | One message as one trace across the services (`Turn`). |
+| `evals.py` | Evaluation log records after each Concierge run. |
+| `conversation.py` | One conversation: app launch, turns, feedback taps. |
+| `traffic.py` | When conversations start, and `generate()`. |
+| `validate.py` | The offline checks R1-R8 and `collect()`. |
+| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. |
+
+## Tests
+
+```bash
+python3 -m pip install -r requirements-dev.txt     # the orb does this in .agents/setup
+python3 -m pytest                                  # about 7 s, needs no .env and no network
+```
+
+The suite never reaches Honeycomb: `tests/conftest.py` blocks sockets, removes the API keys from the environment,
+and points `.env` and `runs.log` at empty temporary files. What it covers:
+
+| File | Checks |
+| --- | --- |
+| `test_validate.py` | Each rule R1-R8 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min). |
+| `test_concierge_generation.py` | A 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned); evaluation records point at their `invoke_agent` span and follow the outcome; customers, app versions and the volume shape. |
+| `test_concierge_cli.py` | The guards before a send (1 h rule, `--env-name`, key, never `trading-system-app`, no overlap with `runs.log`), what is written to `runs.log`, and that a rejected batch stops the run. |
+| `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, and both command lines. |
+| `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span. |
+| `test_common.py` | UTC parsing, `.env` loading, endpoint, and `runs.log` overlap rules. |
+
+GitHub Actions (`.github/workflows/tests.yml`) runs the same `pytest` on every pull request and on pushes to `main`.
+
+When you change a generator, run the tests, then `--dry-run` and read the plan. A new validator rule needs a
+passing case and a failing case in `test_validate.py`.
 
 ## The current goal
 
@@ -68,9 +110,9 @@ concierge-android   POST                                     CLIENT root, ends w
   It happens in two ways: the agent recovers and still answers, or the error bubbles up to the root and the user sees "Something went wrong…".
 - Evaluation scores (`completeness`, `relevance`, `hallucination`) are `gen_ai.evaluation.result` log records tied to an `invoke_agent` span.
 
-The older `concierge_traffic.py` already uses several service names (`concierge-api`, `portfolio-service`,
-`trading-service`, `transfers-service`) but runs one agent and one message per trace. Reuse its helpers
-(per-service `TracerProvider`, `BatchSpanProcessor`, explicit `start_time` and `end_time`, `.env` loading), not its trace shape.
+The older `legacy/concierge_traffic.py` already uses several service names (`concierge-api`, `portfolio-service`,
+`trading-service`, `transfers-service`) but runs one agent and one message per trace. Its helpers
+(per-service `TracerProvider`, `BatchSpanProcessor`, explicit `start_time` and `end_time`, `.env` loading) now live in `concierge/runtime.py` and `common/`; do not reuse its trace shape.
 
 ## Known pitfalls (from the real data)
 
@@ -105,14 +147,14 @@ cp .env-example .env                           # then fill in the keys; never co
 
 | Variable | Purpose |
 | --- | --- |
-| `HONEYCOMB_API_KEY` | Ingest key, env `ai-in-finance`. Used by the card-auth and `concierge_traffic.py` scripts. |
-| `TRADING_HONEYCOMB_API_KEY` | Ingest key, env `trading-system-app`. Used by `emit_trading_evals.py`. |
+| `HONEYCOMB_API_KEY` | Ingest key, env `ai-in-finance`. Used by the card-auth and `legacy/` scripts. |
+| `TRADING_HONEYCOMB_API_KEY` | Ingest key, env `trading-system-app`. Used by `tools/emit_trading_evals.py`. |
 | `SIM_HONEYCOMB_API_KEY` | Ingest key for the **new** simulation environment. Not set yet (O0 in `OBJECTIVES.md`). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Default `https://api.honeycomb.io`. EU: `https://api.eu1.honeycomb.io`. |
 
 ## Orb setup
 
-- `.agents/setup` unshallows the git clone, installs `requirements.txt`, and checks that the OTel imports work (including the in-memory span exporter that offline checks use).
+- `.agents/setup` unshallows the git clone, installs `requirements.txt` and `requirements-dev.txt`, and checks that the OTel imports work (including the in-memory span exporter that offline checks use).
 - `.agents/resume` writes `.env` from orb secrets when `.env` is missing. It never overwrites an existing file.
 - Add `SIM_HONEYCOMB_API_KEY` as a project secret in Amp settings, then run `amp orb restart-processes`.
 - To query Honeycomb from an orb, use the `honeycomb-mcp` tools (team `rimple-and-pals`). The Dogfood servers are not used by this project.

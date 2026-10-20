@@ -1,11 +1,11 @@
 ---
 name: generate-baseline
-description: Backfill normal card-authorization traffic into Honeycomb env ai-in-finance. Finds a free time window, asks the user to pick one, runs generate_baseline.py, and verifies the result.
+description: Backfill normal card-authorization traffic into Honeycomb env ai-in-finance. Finds a free time window, asks the user to pick one, runs `card_auth.baseline`, and verifies the result.
 ---
 
 # Generate baseline traffic
 
-Sends normal traffic (no spikes) with `generate_baseline.py`. Only root spans are exported.
+Sends normal traffic (no spikes) with `card_auth.baseline`. Only root spans are exported.
 
 ## Rules
 - Never overlap a window that already has data. Overlap mixes runs and breaks BubbleUp.
@@ -25,8 +25,8 @@ Sends normal traffic (no spikes) with `generate_baseline.py`. Only root spans ar
    - Leave at least 30 min between the window and other data.
 3. **Ask the user** with AskUserQuestion: offer the gaps as options, with the length. One question at a time.
    If the user names their own window, check it against step 1 and warn if it overlaps.
-4. **Dry run:** `python3 generate_baseline.py --start <ISO UTC> --hours <h> --dry-run`. Show the plan.
-5. **Run** 🚀 `python3 generate_baseline.py --start <ISO UTC> --hours <h>`. It prints `run_id=...` and appends to `runs.log`.
+4. **Dry run:** `python3 -m card_auth.baseline --start <ISO UTC> --hours <h> --dry-run`. Show the plan.
+5. **Run** 🚀 `python3 -m card_auth.baseline --start <ISO UTC> --hours <h>`. It prints `run_id=...` and appends to `runs.log`.
 6. **Verify** with `run_query`: filter `run.id = <run_id>`, `COUNT` by `name`, time range covering the window.
    Expect only `card_present purchase` and `ecommerce checkout`.
 7. **Report:** run.id, window, trace count, query link. Tell the user to run `/generate-outliers` next, with this run.id.

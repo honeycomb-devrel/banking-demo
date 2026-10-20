@@ -8,10 +8,10 @@ Scores: completeness and relevance are 0..1, higher is better.
 Hallucination is 0..1, lower is better (0 = no unsupported claims).
 
 Needs TRADING_HONEYCOMB_API_KEY in .env (an ingest key for trading-system-app).
-Usage: python3 emit_trading_evals.py <target> [--dry-run]     targets: add_cash, pending_trades
+Usage: python3 -m tools.emit_trading_evals <target> [--dry-run]     targets: add_cash, pending_trades
 Each run sends new records; running a target twice duplicates them.
 """
-import json, os, sys, time
+import json, sys, time
 from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
@@ -19,11 +19,7 @@ from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.trace import TraceFlags
 from opentelemetry._logs import LogRecord, SeverityNumber
 
-for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
-    line = line.strip()
-    if "=" in line and not line.startswith("#"):
-        k, v = line.split("=", 1)
-        os.environ.setdefault(k, v.strip("\"'"))
+from common import env
 
 JUDGE = {"evaluation.judge.type": "llm", "evaluation.judge.model": "claude-sonnet-4-5"}
 # No gen_ai.operation.name here: a log record that says "invoke_agent" is counted by Honeycomb's
@@ -76,38 +72,47 @@ TARGETS = {
         ]},
 }
 
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
-if len(args) != 1 or args[0] not in TARGETS:
-    raise SystemExit(f"Usage: python3 emit_trading_evals.py <{'|'.join(TARGETS)}> [--dry-run]")
-T = TARGETS[args[0]]
-COMMON = {"gen_ai.conversation.id": T["conversation"], "gen_ai.response.id": T["response_id"], **MODEL, **JUDGE}
-EVALS = [{"gen_ai.evaluation.name": n, "gen_ai.evaluation.score.value": v,
-          "gen_ai.evaluation.score.label": lbl, "gen_ai.evaluation.explanation": x}
-         for n, v, lbl, x in T["evals"]]
+def records(target):
+    """Attributes of the evaluation log records for one target, one dict per score."""
+    t = TARGETS[target]
+    common = {"gen_ai.conversation.id": t["conversation"], "gen_ai.response.id": t["response_id"], **MODEL, **JUDGE}
+    return [{**common, "gen_ai.evaluation.name": n, "gen_ai.evaluation.score.value": v,
+             "gen_ai.evaluation.score.label": lbl, "gen_ai.evaluation.explanation": x}
+            for n, v, lbl, x in t["evals"]]
 
-if "--dry-run" in sys.argv:
-    for e in EVALS:
-        print(json.dumps({**COMMON, **e}, indent=2))
-    raise SystemExit(0)
 
-key = os.environ.get("TRADING_HONEYCOMB_API_KEY")
-if not key:
-    raise SystemExit("Add TRADING_HONEYCOMB_API_KEY (trading-system-app ingest key) to .env")
-endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "https://api.honeycomb.io").rstrip("/") + "/v1/logs"
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    args = [a for a in argv if not a.startswith("--")]
+    if len(args) != 1 or args[0] not in TARGETS:
+        raise SystemExit(f"Usage: python3 -m tools.emit_trading_evals <{'|'.join(TARGETS)}> [--dry-run]")
+    T = TARGETS[args[0]]
+    evals = records(args[0])
 
-provider = LoggerProvider(resource=Resource.create({"service.name": "concierge-backend",
-                                                    "deployment.environment.name": "production"}))
-provider.add_log_record_processor(SimpleLogRecordProcessor(
-    OTLPLogExporter(endpoint=endpoint, headers={"x-honeycomb-team": key})))
-logger = provider.get_logger("concierge.evaluations")
+    if "--dry-run" in argv:
+        for e in evals:
+            print(json.dumps(e, indent=2))
+        return
 
-for e in EVALS:
-    logger.emit(LogRecord(
-        timestamp=T["end_ns"], observed_timestamp=time.time_ns(),
-        trace_id=T["trace_id"], span_id=T["span_id"], trace_flags=TraceFlags(TraceFlags.SAMPLED),
-        event_name="gen_ai.evaluation.result", severity_number=SeverityNumber.INFO, severity_text="INFO",
-        body=f"{e['gen_ai.evaluation.name']}: {e['gen_ai.evaluation.score.label']} "
-             f"({e['gen_ai.evaluation.score.value']})",
-        attributes={"event.name": "gen_ai.evaluation.result", **COMMON, **e}))
-provider.shutdown()
-print("sent", len(EVALS), "evaluation log records")
+    env.load_env()
+    key = env.require_key("TRADING_HONEYCOMB_API_KEY")
+    provider = LoggerProvider(resource=Resource.create({"service.name": "concierge-backend",
+                                                        "deployment.environment.name": "production"}))
+    provider.add_log_record_processor(SimpleLogRecordProcessor(
+        OTLPLogExporter(endpoint=env.otlp_url("logs"), headers={"x-honeycomb-team": key})))
+    logger = provider.get_logger("concierge.evaluations")
+
+    for e in evals:
+        logger.emit(LogRecord(
+            timestamp=T["end_ns"], observed_timestamp=time.time_ns(),
+            trace_id=T["trace_id"], span_id=T["span_id"], trace_flags=TraceFlags(TraceFlags.SAMPLED),
+            event_name="gen_ai.evaluation.result", severity_number=SeverityNumber.INFO, severity_text="INFO",
+            body=f"{e['gen_ai.evaluation.name']}: {e['gen_ai.evaluation.score.label']} "
+                 f"({e['gen_ai.evaluation.score.value']})",
+            attributes={"event.name": "gen_ai.evaluation.result", **e}))
+    provider.shutdown()
+    print("sent", len(evals), "evaluation log records")
+
+
+if __name__ == "__main__":
+    main()

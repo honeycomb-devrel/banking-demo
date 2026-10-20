@@ -1,14 +1,8 @@
-"""Backfill ~4 hours of synthetic card-authorization traces (14.5h ago -> 10.5h ago).
+"""Backfill ~4 hours of synthetic card-authorization traces (8h ago -> 4h ago).
 
 Normal traffic answers the card network well under the 4,000 ms issuer budget.
 Spikes hit Mastercard traffic only: the internal issuer-gateway node gw-mc-02
 loses MIP sessions on link mc-mip-link-b, so responses wait for a free session.
-The gateway routes BIN range 5310-5319 (Summit Community Bank) to gw-mc-02.
-
-Summit's portfolio is mostly acct_fleetline fleet fuel cards held by a few
-large fleet customers who buy fuel in the southwest. So BubbleUp on the slow
-traces shows who and where is affected: platform account, fleet customers,
-fuel merchants, merchant.region=southwest -- as well as the root cause.
   - 3 moderate spikes: issuer response ~4-5 s
   - 1 major spike: issuer response ~30 s
 Programs with stand-in (STIP) get a network approval at 4 s. The
@@ -22,7 +16,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.trace import SpanKind, set_span_in_context, Status, StatusCode
 
-for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
+for line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")):
     line = line.strip()
     if "=" in line and not line.startswith("#"):
         k, v = line.split("=", 1)
@@ -30,12 +24,11 @@ for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"
 
 ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "https://api.honeycomb.io").rstrip("/") + "/v1/traces"
 HEADERS = {"x-honeycomb-team": os.environ["HONEYCOMB_API_KEY"]}
-VERSION = "2026.10.3"
 
 providers = {}
 def tracer(svc):
     if svc not in providers:
-        p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": VERSION,
+        p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": "2026.10.3",
                                                      "deployment.environment.name": "production"}))
         p.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=ENDPOINT, headers=HEADERS),
                                                 max_queue_size=300_000, max_export_batch_size=512,
@@ -43,12 +36,12 @@ def tracer(svc):
         providers[svc] = p
     return providers[svc].get_tracer(svc)
 
-rng = random.Random(5150)
+rng = random.Random(42)
 def ln(median, sigma): return median * math.exp(rng.gauss(0, sigma))
 
 MIN = 60 * 10**9
 NOW = time.time_ns()
-START = NOW - 870 * MIN  # 14.5 hours ago
+START = NOW - 8 * 60 * MIN
 END = START + 4 * 60 * MIN
 ISSUER_BUDGET_MS = 4000
 ACQUIRER_TIMEOUT_MS = 30000
@@ -57,111 +50,26 @@ ACQUIRER_TIMEOUT_MS = 30000
 SPIKES = [(50, 12, 4400, "moderate"), (115, 8, 4700, "moderate"),
           (160, 5, 31000, "major"), (205, 10, 4300, "moderate")]
 
-def pick(options, w=1):
-    r, acc = rng.random(), 0
-    for o in options:
-        acc += o[w]
-        if r < acc: return o
-    return options[-1]
-
-BRANDS = [  # name, mcc, category, median amount, risk tier
-    ("Corner Coffee", "5814", "fast_food", 7, "low"),
-    ("FreshMart Grocery", "5411", "grocery", 62, "low"),
-    ("QuickFuel", "5541", "fuel", 48, "medium"),
-    ("City Parking", "7523", "parking", 14, "low"),
-    ("Hardware Hub", "5251", "hardware", 85, "low"),
-    ("BookNook", "5942", "bookstores", 28, "low"),
-    ("Urban Pharmacy", "5912", "pharmacy", 31, "medium"),
-    ("Bistro 9", "5812", "restaurants", 54, "low"),
-    ("RideNow", "4121", "rideshare", 23, "medium"),
-    ("CloudSoft", "5734", "software", 49, "high"),
+MERCHANTS = [  # name, mcc, category, median amount, city, state
+    ("Corner Coffee", "5814", "fast_food", 7, "Philadelphia", "PA"),
+    ("FreshMart Grocery", "5411", "grocery", 62, "Denver", "CO"),
+    ("QuickFuel #212", "5541", "fuel", 48, "Dallas", "TX"),
+    ("City Parking", "7523", "parking", 14, "Chicago", "IL"),
+    ("Hardware Hub", "5251", "hardware", 85, "Columbus", "OH"),
+    ("BookNook", "5942", "bookstores", 28, "Portland", "OR"),
+    ("Urban Pharmacy", "5912", "pharmacy", 31, "Atlanta", "GA"),
+    ("Bistro 9", "5812", "restaurants", 54, "Austin", "TX"),
+    ("RideNow", "4121", "rideshare", 23, "Seattle", "WA"),
+    ("CloudSoft", "5734", "software", 49, "San Jose", "CA"),
 ]
-REGIONS = {"TX": "southwest", "AZ": "southwest", "NM": "southwest", "CO": "mountain", "IL": "midwest",
-           "OH": "midwest", "OR": "west", "WA": "west", "CA": "west", "GA": "southeast", "FL": "southeast",
-           "PA": "northeast", "MA": "northeast"}
-CITIES = [  # city, state, postal code, lat, lon
-    ("Philadelphia", "PA", "19103", 39.952, -75.165), ("Denver", "CO", "80202", 39.752, -104.999),
-    ("Dallas", "TX", "75201", 32.787, -96.799), ("Chicago", "IL", "60601", 41.886, -87.622),
-    ("Columbus", "OH", "43215", 39.962, -83.000), ("Portland", "OR", "97204", 45.518, -122.679),
-    ("Atlanta", "GA", "30303", 33.753, -84.390), ("Austin", "TX", "78701", 30.270, -97.742),
-    ("Seattle", "WA", "98101", 47.610, -122.334), ("San Jose", "CA", "95113", 37.336, -121.890),
-    ("Boston", "MA", "02108", 42.358, -71.064), ("Miami", "FL", "33131", 25.765, -80.190),
-]
-FLEET_CITIES = [  # truck-stop fuel locations used by fleet drivers
-    ("Houston", "TX", "77029", 29.762, -95.260), ("San Antonio", "TX", "78219", 29.450, -98.430),
-    ("El Paso", "TX", "79927", 31.650, -106.290), ("Laredo", "TX", "78045", 27.590, -99.480),
-    ("Phoenix", "AZ", "85043", 33.430, -112.200), ("Albuquerque", "NM", "87121", 35.050, -106.730),
-]
-
-def store(b, city, name=None, median=None):
-    return {"merchant.id": f"mer_{rng.getrandbits(24):06x}", "merchant.name": name or b[0],
-            "merchant.mcc": b[1], "merchant.category": b[2], "merchant.risk_tier": b[4],
-            "merchant.city": city[0], "merchant.state": city[1], "merchant.postal_code": city[2],
-            "merchant.region": REGIONS[city[1]], "merchant.country": "US",
-            "merchant.geo.lat": round(city[3] + rng.uniform(-.03, .03), 4),
-            "merchant.geo.lon": round(city[4] + rng.uniform(-.03, .03), 4),
-            "_median": median or b[3]}
-
-# Each brand has 4 store locations in different cities -> 40 merchant ids
-STORES = [store(b, city) for b in BRANDS for city in rng.sample(CITIES, 4)]
-# Truck-stop fuel stores in the southwest -> 6 merchant ids
-FLEET_STORES = [store(BRANDS[2], c, name="QuickFuel Truck Plaza", median=180) for c in FLEET_CITIES]
-
-# account id, program, weight, stand-in enabled, platform tier
-PLATFORMS = [("acct_fleetline", "fleet_fuel_cards", .25, True, "enterprise"),
-             ("acct_gigwallet", "gig_worker_payouts", .25, True, "growth"),
-             ("acct_spendly", "expense_management", .30, True, "enterprise"),
-             ("acct_campuspay", "jit_funded_prepaid", .20, False, "starter")]
-FLEETLINE = PLATFORMS[0]
-
-# Gateway routing by BIN range: one issuing bank per gateway node
-# network, weight (of non-Summit traffic), bin range, sample bin, issuer bank, node, link, cloud region
-BIN_ROUTES = [
-    ("visa", .3125, "4455-4459", "445512", "Lakeside Trust", "gw-visa-01", "visa-eas-link-a", "us-east-1"),
-    ("visa", .3125, "4532-4539", "453201", "Pioneer National Bank", "gw-visa-02", "visa-eas-link-b", "us-west-2"),
-    ("mastercard", .25, "5455-5459", "545512", "Harbor Federal", "gw-mc-01", "mc-mip-link-a", "us-west-2"),
-    ("discover", .125, "6011-6011", "601127", "Meridian Credit Union", "gw-disc-01", "disc-link-a", "us-east-1"),
-]
-SUMMIT = ("mastercard", 0, "5310-5319", "531094", "Summit Community Bank", "gw-mc-02", "mc-mip-link-b", "us-east-2")
-
-# Large fleet customers on Summit-issued fleet cards: name, share of Summit fleet cards
-FLEET_CUSTOMERS = [("Lone Star Logistics", .32), ("Mesa Freight Lines", .24), ("Gulf Coast Delivery", .18),
-                   ("Red Rock Haulers", .14), ("Desert Line Transport", .12)]
-FLEET_IDS = {n: f"cus_{rng.getrandbits(32):08x}" for n, _ in FLEET_CUSTOMERS}
-
-def card(route, plat, cust_id, segment, tier, name=None, tenure=None):
-    product = "prepaid" if plat[1] == "jit_funded_prepaid" else \
-        "credit" if segment == "fleet" else pick([("debit", .65), ("credit", .35)])[0]
-    c = {"customer.id": cust_id, "customer.segment": segment, "customer.tier": tier,
-         "customer.tenure_days": tenure or int(min(2400, max(3, ln(320, 1.0)))),
-         "card.id": f"card_{rng.getrandbits(32):08x}", "wallet.id": f"wal_{rng.getrandbits(24):06x}",
-         "card.network": route[0], "card.bin_range": route[2], "card.bin": route[3],
-         "card.issuer_bank": route[4], "card.product": product,
-         "card.product_tier": pick([("standard", .60), ("premium", .30), ("elite", .10)])[0],
-         "card.form_factor": "physical" if segment == "fleet" else pick([("physical", .70), ("virtual", .30)])[0],
-         "platform.account_id": plat[0], "platform.program": plat[1],
-         "program.stand_in_enabled": plat[3], "platform.tier": plat[4], "_route": route}
-    if name: c["customer.name"] = name
-    return c
-
-def consumer():
-    return f"cus_{rng.getrandbits(32):08x}", pick([("consumer", .80), ("small_business", .20)])[0], \
-        pick([("standard", .75), ("premium", .25)])[0]
-
-CARDS = []
-for _ in range(2000):  # other banks: random mix of programs, consumers and merchants
-    cid, seg, tier = consumer()
-    CARDS.append(card(pick(BIN_ROUTES), pick(PLATFORMS, 2), cid, seg, tier))
-FLEET_TENURE = {n: int(rng.uniform(900, 2200)) for n in FLEET_IDS}
-for _ in range(500):  # Summit Community Bank (~20% of traffic): mostly fleet cards
-    if rng.random() < .85:
-        name = pick(FLEET_CUSTOMERS)[0]
-        CARDS.append(card(SUMMIT, FLEETLINE, FLEET_IDS[name], "fleet", "business", name, FLEET_TENURE[name]))
-    else:
-        cid, seg, tier = consumer()
-        CARDS.append(card(SUMMIT, pick(PLATFORMS[1:], 2), cid, seg, tier))
-
-INTERCHANGE = {"credit": 0.018, "debit": 0.008, "prepaid": 0.012}
+# account id, program, weight, stand-in enabled
+PLATFORMS = [("acct_fleetline", "fleet_fuel_cards", .25, True), ("acct_gigwallet", "gig_worker_payouts", .25, True),
+             ("acct_spendly", "expense_management", .30, True), ("acct_campuspay", "jit_funded_prepaid", .20, False)]
+NETWORKS = [("visa", 0.50, ["gw-visa-01", "gw-visa-02"]), ("mastercard", 0.40, ["gw-mc-01", "gw-mc-02"]),
+            ("discover", 0.10, ["gw-disc-01"])]
+LINKS = {"gw-mc-01": "mc-mip-link-a", "gw-mc-02": "mc-mip-link-b", "gw-visa-01": "visa-eas-link-a",
+         "gw-visa-02": "visa-eas-link-b", "gw-disc-01": "disc-link-a"}
+BINS = {"visa": "445512", "mastercard": "531094", "discover": "601127"}
 
 def spike_at(t_ns):
     for off, dur, peak, label in SPIKES:
@@ -172,8 +80,12 @@ def spike_at(t_ns):
             return peak, label, math.sin(math.pi * x)  # ramp up, then down
     return None
 
-def bucket(a):
-    return "<$10" if a < 10 else "$10-50" if a < 50 else "$50-200" if a < 200 else ">$200"
+def pick(options, w=1):
+    r, acc = rng.random(), 0
+    for o in options:
+        acc += o[w]
+        if r < acc: return o
+    return options[-1]
 
 def emit(t0):
     ms = lambda m: t0 + int(m * 1_000_000)
@@ -181,25 +93,20 @@ def emit(t0):
         ctx = set_span_in_context(parent) if parent is not None else None
         return tracer(svc).start_span(name, context=ctx, kind=kind, start_time=ms(start), attributes=attrs or {})
 
-    cust = rng.choice(CARDS)
-    fleet = cust["customer.segment"] == "fleet"
-    st = rng.choice(FLEET_STORES) if fleet and rng.random() < .85 else rng.choice(STORES)
-    net_name, _, _, _, _, node, link, region = cust["_route"]
-    stip, program, product = cust["program.stand_in_enabled"], cust["platform.program"], cust["card.product"]
-    entry = "chip" if fleet else pick([("contactless", .60), ("chip", .25), ("ecommerce", .12), ("swipe", .03)])[0]
-    wallet_type = pick([("apple_pay", .55), ("google_pay", .35), ("samsung_pay", .10)])[0] \
-        if entry == "contactless" and rng.random() < .6 else "none"
-    tx_type = "preauth" if st["merchant.category"] in ("fuel", "restaurants") and rng.random() < .5 \
-        else pick([("purchase", .95), ("incremental", .03), ("account_verification", .02)])[0]
-    amount = 0.0 if tx_type == "account_verification" else round(max(1.0, ln(st["_median"], 0.6)), 2)
-    interchange = round(amount * INTERCHANGE[product], 4)
-    biz = {k: v for k, v in st.items() if not k.startswith("_")}
-    biz.update({k: v for k, v in cust.items() if not k.startswith("_")})
-    biz.update({"payment.amount": amount, "payment.currency": "USD", "payment.entry_mode": entry,
-                "payment.channel": "ecommerce" if entry == "ecommerce" else "card_present",
-                "payment.amount_bucket": bucket(amount), "payment.is_cross_border": rng.random() < .02,
-                "transaction.type": tx_type, "wallet.type": wallet_type,
-                "revenue.interchange_usd": interchange})
+    m = rng.choice(MERCHANTS)
+    plat, program, _, stip = pick(PLATFORMS, 2)
+    net_name, _, nodes = pick(NETWORKS)
+    node = rng.choice(nodes)
+    entry = pick([("contactless", .60), ("chip", .25), ("ecommerce", .12), ("swipe", .03)])[0]
+    amount = round(max(1.0, ln(m[3], 0.6)), 2)
+    product = "prepaid" if program == "jit_funded_prepaid" else pick([("debit", .65), ("credit", .35)])[0]
+    biz = {"payment.amount": amount, "payment.currency": "USD", "payment.entry_mode": entry,
+           "payment.channel": "ecommerce" if entry == "ecommerce" else "card_present",
+           "merchant.name": m[0], "merchant.mcc": m[1], "merchant.category": m[2],
+           "merchant.city": m[4], "merchant.state": m[5],
+           "card.network": net_name, "card.product": product, "card.bin": BINS[net_name],
+           "card.id": f"card_{rng.getrandbits(32):08x}", "wallet.id": f"wal_{rng.getrandbits(24):06x}",
+           "platform.account_id": plat, "platform.program": program, "program.stand_in_enabled": stip}
 
     root_svc = "checkout-web" if entry == "ecommerce" else "pos-terminal"
     root = sp(root_svc, "ecommerce checkout" if entry == "ecommerce" else "card_present purchase", 0,
@@ -207,45 +114,35 @@ def emit(t0):
     acq_s = ln(25, .3)
     acq = sp("acquirer-gateway", "authorize", acq_s, root, SpanKind.SERVER,
              {"acquirer.name": "demo-acquirer", "card.network": net_name, "payment.amount": amount,
-              "merchant.id": st["merchant.id"], "merchant.region": st["merchant.region"],
               "acquirer.timeout_ms": ACQUIRER_TIMEOUT_MS})
     net_s = acq_s + ln(25, .3)
     net = sp("card-network", "route_authorization", net_s, acq, SpanKind.SERVER,
              {"network.name": net_name, "iso8583.mti": "0100", "network.issuer_timeout_ms": ISSUER_BUDGET_MS,
-              "program.stand_in_enabled": stip, "card.bin_range": cust["card.bin_range"]})
+              "program.stand_in_enabled": stip})
     gw_s = net_s + ln(35, .35)
     gw = sp("issuer-gateway", "ISO8583 0100 authorization", gw_s, net, SpanKind.SERVER,
-            dict(biz, **{"iso8583.mti": "0100", "gateway.node": node, "network.link.id": link,
-                         "cloud.region": region, "issuer.budget_ms": ISSUER_BUDGET_MS}))
+            dict(biz, **{"iso8583.mti": "0100", "gateway.node": node, "network.link.id": LINKS[node],
+                         "issuer.budget_ms": ISSUER_BUDGET_MS}))
     c = gw_s
     d = sp("issuer-gateway", "decode_iso8583", c, gw); c += ln(2, .3); d.end(ms(c))
-    rt = sp("issuer-gateway", "route_by_bin", c, gw,
-            attrs={"card.bin_range": cust["card.bin_range"], "gateway.node": node, "cloud.region": region})
-    c += ln(1, .3); rt.end(ms(c))
     tv = sp("token-vault", "detokenize_pan", c, gw, SpanKind.SERVER,
             {"token.type": "network_token" if entry in ("contactless", "ecommerce") else "pan"})
     c += ln(22, .35); tv.end(ms(c))
 
     c += ln(3, .3)
     auth = sp("authorization-service", "decide_authorization", c, gw, SpanKind.SERVER,
-              {"payment.amount": amount, "card.network": net_name, "merchant.id": st["merchant.id"],
-               "merchant.mcc": st["merchant.mcc"], "merchant.region": st["merchant.region"],
-               "customer.id": cust["customer.id"], "customer.segment": cust["customer.segment"],
-               "customer.tier": cust["customer.tier"], "transaction.type": tx_type,
-               "platform.account_id": cust["platform.account_id"], "platform.program": program,
-               **({"customer.name": cust["customer.name"]} if "customer.name" in cust else {})})
+              {"payment.amount": amount, "card.network": net_name, "merchant.mcc": m[1],
+               "platform.account_id": plat, "platform.program": program})
     c += 1
     decision, code, reason = "approved", "00", None
 
     s = sp("card-controls-service", "evaluate_spend_controls", c, auth, SpanKind.SERVER); c += ln(25, .35)
     if rng.random() < 0.015:
         decision, code, reason = "declined", "57", rng.choice(["mcc_blocked", "velocity_limit"])
-    s.set_attributes({"controls.result": reason or "pass", "merchant.mcc": st["merchant.mcc"]}); s.end(ms(c))
+    s.set_attributes({"controls.result": reason or "pass", "merchant.mcc": m[1]}); s.end(ms(c))
 
     if decision == "approved":
-        f = sp("fraud-service", "score_authorization", c, auth, SpanKind.SERVER,
-               {"customer.id": cust["customer.id"], "customer.tenure_days": cust["customer.tenure_days"],
-                "merchant.risk_tier": st["merchant.risk_tier"]})
+        f = sp("fraud-service", "score_authorization", c, auth, SpanKind.SERVER)
         mm = sp("model-serving", "infer_risk_model", c + ln(5, .3), f, SpanKind.SERVER,
                 {"model.name": "auth-risk-gbm", "model.version": "v41"})
         dur = ln(70, .4)
@@ -260,11 +157,11 @@ def emit(t0):
 
     if decision == "approved":
         w = sp("wallet-balance-service", "reserve_funds", c, auth, SpanKind.SERVER,
-               {"wallet.jit_funding": program == "jit_funded_prepaid", "customer.id": cust["customer.id"]})
+               {"wallet.jit_funding": program == "jit_funded_prepaid"})
         q = sp("wallet-balance-service", "SELECT wallet_balances FOR UPDATE", c + 3, w, SpanKind.CLIENT,
                {"db.system.name": "postgresql", "db.operation.name": "SELECT"})
         qd = ln(18, .5); q.end(ms(c + 3 + qd)); c += 3 + qd + ln(8, .3)
-        avail = round(ln(4000 if fleet else 400, 1.0), 2)
+        avail = round(ln(400, 1.0), 2)
         if avail < amount or rng.random() < 0.02:
             decision, code, reason = "declined", "51", "insufficient_funds"
         w.set_attributes({"wallet.available_usd": avail, "wallet.reserve_usd": amount,
@@ -279,7 +176,7 @@ def emit(t0):
 
     h = sp("webhook-dispatcher", "enqueue issuing.authorization.created", c, auth, SpanKind.PRODUCER,
            {"messaging.system": "kafka", "messaging.destination.name": "platform-webhooks",
-            "platform.account_id": cust["platform.account_id"]})
+            "platform.account_id": plat})
     c += ln(22, .4); h.end(ms(c))
     c += ln(4, .3)
     auth.set_attributes({"authorization.decision": decision, "authorization.response_code": code,
@@ -296,14 +193,13 @@ def emit(t0):
         if rng.random() < 0.3 + 0.7 * f:
             wait = peak * (0.75 + 0.25 * f) * rng.uniform(0.95, 1.05)
             sess.add_event("mip.session.reset", {"reset.reason": "keepalive_timeout",
-                                                 "network.link.id": link}, timestamp=ms(c + 1))
+                                                 "network.link.id": LINKS[node]}, timestamp=ms(c + 1))
         else:
             wait = ln(150, .5)
     c += wait
     sess.set_attributes({"gateway.session_pool.max": 32, "gateway.session_pool.in_use": in_use,
                          "gateway.session_pool.wait_ms": round(wait, 1), "gateway.queue_depth": queue,
-                         "gateway.node": node, "network.link.id": link, "network.link.state": link_state,
-                         "cloud.region": region})
+                         "network.link.id": LINKS[node], "network.link.state": link_state})
     sess.end(ms(c))
     snd = sp("issuer-gateway", "send_iso8583_0110", c, gw, SpanKind.CLIENT, {"iso8583.mti": "0110"})
     c += ln(4, .3); snd.end(ms(c))
@@ -336,15 +232,12 @@ def emit(t0):
             net.add_event("issuer.timeout", {"issuer.timeout_ms": ISSUER_BUDGET_MS, "stand_in.available": False},
                           timestamp=ms(gw_s + ISSUER_BUDGET_MS))
             gw.set_status(Status(StatusCode.ERROR, "Issuer response exceeded 4,000 ms budget"))
-    stand_in = late and stip
-    cost = {"authorization.sla_breach": late, "stand_in.liability_usd": amount if stand_in else 0.0,
-            "authorization.lost_sale": timed_out}
     gw.set_attributes({"network.link.state": link_state, "issuer.response_ms": round(issuer_ms, 1),
                        "issuer.overrun_ms": round(max(0, issuer_ms - ISSUER_BUDGET_MS), 1),
-                       "issuer.response_late": late, "network.stand_in": stand_in,
-                       "authorization.decision": decision, "authorization.response_code": code, **cost})
+                       "issuer.response_late": late, "network.stand_in": late and stip,
+                       "authorization.decision": decision, "authorization.response_code": code})
     gw.end(ms(c))
-    net.set_attributes({"network.stand_in": stand_in, "network.response_source": source,
+    net.set_attributes({"network.stand_in": late and stip, "network.response_source": source,
                         "network.response_code": code_out})
     net.end(ms(net_e))
     if timed_out:
@@ -359,7 +252,6 @@ def emit(t0):
     root.set_attributes({"authorization.response_code": code_out, "authorization.response_source": source,
                          "authorization.decision": final, "terminal.wait_ms": round(root_e, 1),
                          "issuer.response_late": late, "acquirer.timed_out": timed_out,
-                         "gateway.node": node, "cloud.region": region, **cost,
                          **({"authorization.decline_reason": reason} if reason and source == "issuer" else {}),
                          **({"authorization.decline_reason": "issuer_unavailable"} if timed_out else {})})
     if timed_out:

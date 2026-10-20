@@ -47,7 +47,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
   - an `execute_tool` timeout span whose duration differs from the tool limit by more than 5%, or spans after a timeout that start before it ends;
   - a gap above 5 min between consecutive turns of one conversation;
   - a log record that has `gen_ai.operation.name` set to `invoke_agent`, `chat` or `execute_tool`.
-- Done when: the validator passes on 1,000 generated turns, and each rule has a deliberately broken span that makes it fail.
+- Done when: the validator passes on 1,000 generated turns, and each rule has a deliberately broken span that makes it fail (done: `tests/test_validate.py`, `tests/test_concierge_generation.py`).
 
 ## O4. Variation (no repeated data)
 
@@ -67,7 +67,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 
 ## O6. Evaluation records
 
-- Rework `emit_trading_evals.py` into a generator step. Scores for `completeness`, `relevance`, `hallucination` follow the outcome of the turn (timeout failed: low completeness).
+- Rework `tools/emit_trading_evals.py` into a generator step. Scores for `completeness`, `relevance`, `hallucination` follow the outcome of the turn (timeout failed: low completeness).
 - Timestamp each record a few seconds after the span it scores. Point it at that span's trace and span id.
 - Never set `gen_ai.operation.name` on these records (see pitfall 1).
 - Done when: in the new environment, a conversation's agent run count equals its number of `invoke_agent` spans.
@@ -97,6 +97,6 @@ Use the `honeycomb-mcp` tools on the new environment.
 
 ## Later / open questions
 
-- Clean up the legacy `card_auth_traffic*.py` scripts once the card-auth demo no longer needs them.
+- Clean up the legacy `legacy/card_auth_traffic*.py` scripts once the card-auth demo no longer needs them.
 - The six evaluation records already sent to `trading-system-app` still carry the old `invoke_agent` field. Delete that data in Honeycomb or leave it.
 - Real conversation `a673c27b-…` has a 1 h 47 min idle gap in one conversation id. Decide whether the real app should start a new id after idle (an app change, not part of this repo).

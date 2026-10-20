@@ -1,11 +1,11 @@
 ---
 name: generate-outliers
-description: Backfill 2-3 short latency spikes into an existing baseline window in Honeycomb env ai-in-finance. Helps pick spike times inside the baseline, runs generate_outliers.py with the baseline run.id, and verifies with BubbleUp.
+description: Backfill 2-3 short latency spikes into an existing baseline window in Honeycomb env ai-in-finance. Helps pick spike times inside the baseline, runs `card_auth.outliers` with the baseline run.id, and verifies with BubbleUp.
 ---
 
 # Generate outliers
 
-Sends spike traffic with `generate_outliers.py`. The slow traces are Summit Community Bank fleet
+Sends spike traffic with `card_auth.outliers`. The slow traces are Summit Community Bank fleet
 cards at QuickFuel Truck Plaza stores. They all use one acquirer (Frontier Fleet Acquiring) and
 belong to four fleet customers.
 
@@ -25,7 +25,7 @@ belong to four fleet customers.
    - Round to 5 minutes.
 3. **Ask the user** with AskUserQuestion: offer the suggested set as the first option (Recommended)
    and one other set. One question at a time. Accept their own times, but check the rules above.
-4. **Dry run:** `python3 generate_outliers.py --run-id <id> --moderate <ISO> --major <ISO> [--moderate <ISO>] --dry-run`.
+4. **Dry run:** `python3 -m card_auth.outliers --run-id <id> --moderate <ISO> --major <ISO> [--moderate <ISO>] --dry-run`.
 5. **Run** 🚀 the same command without `--dry-run`. It appends to `runs.log`.
 6. **Verify:**
    - `run_query` with filter `run.id = <id>`, `HEATMAP(terminal.wait_ms)` over the baseline window. Spikes must show.

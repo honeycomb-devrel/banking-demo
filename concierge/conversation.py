@@ -1,0 +1,78 @@
+"""One conversation: app launch, then turns until the script ends or the user leaves."""
+import copy, uuid
+from opentelemetry._logs import SeverityNumber
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+from common.timeutil import fmt_utc
+from .catalog import CHIPS, FLOWS, OUTCOMES, STEP_INTENT
+from .customers import app_version
+from .evals import emit_evals
+from .runtime import INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
+from .script import plan_for
+from .turn import Turn, msg_asst, msg_user
+
+
+def build_conv(c, t_start):
+    day = fmt_utc(t_start)[:10]
+    dev = c["device"]
+    ver = app_version(c, day)
+    conn = "wifi" if (c["wifi"] and R.random() < .95) else "cell"
+    session = hexid(32)
+    conv = {"id": str(uuid.UUID(int=R.getrandbits(128), version=4)), "cust": c, "conn": conn, "hist": [], "trades": copy.deepcopy(c["trades"]), "turns": []}
+    res = {"service.name": "concierge-android", "service.version": ver, "deployment.environment.name": "production",
+           "session.id": session, "app.installation.id": c["install"], "device.manufacturer": dev[0], "device.model.name": dev[1],
+           "device.model.identifier": dev[2], "os.name": "Android", "os.type": "linux", "os.version": dev[3], "android.os.api_level": dev[4],
+           "os.build_id": dev[5], "network.carrier.name": c["carrier"][0], "network.carrier.mcc": c["carrier"][1],
+           "network.carrier.mnc": c["carrier"][2], "network.carrier.icc": "us", "network.connection.type": conn}
+    prov = TracerProvider(resource=_res(res), id_generator=Ids())
+    prov.add_span_processor(SimpleSpanProcessor(SPANS))
+    tr, lg = tracer("concierge-android", prov), logger_for(res, "concierge-android")
+    scr = {"app.screen.name": "MainActivity"}
+    url = "http://10.0.2.2:8080/chat" if dev[6] else "https://concierge.fakeco.example/chat"
+    cli_attrs = {**scr, "http.request.method": "POST", "url.full": url}
+    # app launch, then the first tap a few seconds later
+    boot = leaf(tr, "AppStart", INTERNAL, None, t_start, t_start + ms(ln(220, .3)), {"start.type": "cold"})
+    log(lg, t_start, "", SeverityNumber.INFO, {"event.name": "session.start", **scr})
+    t = boot + ms(R.uniform(2500, 9000))
+    # script: flows chained until enough steps
+    n = R.choices(range(1, 7), [.18, .34, .30, .10, .05, .03])[0]
+    weights = dict(c["pref"])
+    if not c["trades"]:
+        weights["trades"] *= .3
+    steps = []
+    while len(steps) < n:
+        f = R.choices(list(weights), list(weights.values()))[0]
+        fl = FLOWS[f] if (f != "trades" or c["trades"]) else FLOWS[f][:1]
+        steps += fl
+        if f == "transfer_direct":
+            conv["tdir"] = None
+    steps = steps[:n]
+    i = 0
+    while i < len(steps):
+        step = steps[i]
+        plan = plan_for(step, c, conv, day)
+        o = R.choices([x[0] for x in OUTCOMES], [x[1] for x in OUTCOMES])[0]
+        if o.startswith("tool_timeout") and not plan["tool"]:
+            o = "ok"  # a timeout needs a tool call
+        turn = Turn({}, conv, plan, o, t).run(tr, lg, cli_attrs)
+        if o != "abandoned":
+            emit_evals(turn)
+        conv["turns"].append((t, turn.client_end, STEP_INTENT[step], "chip" if plan["user"].startswith(CHIPS) else "text", o,
+                              plan["user"], plan["final_answer"] if turn.answered else ""))
+        if turn.answered:
+            conv["hist"] += [msg_user(plan["user"]), msg_asst(plan["final_answer"])]
+        # feedback tap
+        if turn.answered and R.random() < (.05 if o == "ok" else .3):
+            down = R.random() < (.2 if o == "ok" else .8)
+            ft = turn.client_end + ms(R.uniform(2000, 20000))
+            log(lg, ft, "", SeverityNumber.UNSPECIFIED, {"event.name": "gen_ai.evaluation.result", **scr, "gen_ai.conversation.id": conv["id"],
+                "gen_ai.evaluation.name": "user_feedback", "gen_ai.evaluation.score.label": "down" if down else "up",
+                "gen_ai.evaluation.score.value": 0 if down else 1, "app.feedback.tapped_at_unix_nano": ft}, turn.client)
+        if o == "abandoned" or (turn.error and R.random() < .5):
+            break  # the user leaves
+        if not turn.error:
+            i += 1  # after an error the user retries the same step
+        t = turn.client_end + ms(min(90, max(5, ln(18, .7))) * 1000)
+    return conv
+

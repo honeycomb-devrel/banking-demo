@@ -20,7 +20,7 @@ retries twice, then gives up, and the app shows "Something went wrong...".
 Every user on that model is hit, not only the campaign users.
 
 Usage:
-  python3 concierge_traffic.py --start 2026-10-14T00:00Z --hours 8 \
+  python3 -m legacy.concierge_traffic --start 2026-10-14T00:00Z --hours 8 \
       --spike 2026-10-14T02:30Z --spike 2026-10-14T05:15Z [--dry-run]
 """
 import argparse, json, math, random, time, uuid
@@ -29,7 +29,10 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.trace import SpanKind, set_span_in_context, Status, StatusCode
-import card_auth_model as cm  # .env loading, endpoint, headers, time helpers, runs.log
+from common import env, runlog
+from common import timeutil as cm  # parse_utc, fmt_utc, MIN
+
+env.load_env()
 
 VERSION = "2026.10.3"  # keep constant across runs
 SPIKE_MIN = 15
@@ -61,14 +64,14 @@ print(f"window {cm.fmt_utc(START)} -> {cm.fmt_utc(END)}; spikes: "
 if a.dry_run:
     raise SystemExit(0)
 
-RUN_ID = cm.new_run_id()
+RUN_ID = runlog.new_run_id()
 providers = {}
 def tracer(svc):
     if svc not in providers:
         p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": VERSION,
                                                      "deployment.environment.name": "production",
                                                      "run.id": RUN_ID}))
-        p.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=cm.ENDPOINT, headers=cm.HEADERS),
+        p.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=env.otlp_url("traces"), headers={"x-honeycomb-team": env.require_key("HONEYCOMB_API_KEY")}),
                                                 max_queue_size=500_000, max_export_batch_size=512,
                                                 schedule_delay_millis=200))
         providers[svc] = p
@@ -297,4 +300,4 @@ for p in providers.values(): p.shutdown()
 summary = (f"run_id={RUN_ID} messages={n} failed={fails} worst_wait_ms={worst:.0f} "
            f"window={cm.fmt_utc(START)}..{cm.fmt_utc(END)} spikes={','.join(cm.fmt_utc(s) for s in SPIKES)}")
 print(summary)
-cm.log_run("concierge", summary)
+runlog.log_run("concierge", summary)

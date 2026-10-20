@@ -1,0 +1,73 @@
+"""Constants and static data: the model, the services, the tools, device and name pools, conversation flows."""
+
+
+PROVIDER, MODEL = "anthropic", "claude-haiku-4-5-20251001"
+BACKEND_VERSION = "0.1.0-demo"
+TOOL_LIMIT_MS, APP_TIMEOUT_MS = 8000, 30000
+
+FIRST = ["Dana", "Marcus", "Priya", "Jordan", "Elena", "Tomás", "Aisha", "Wei", "Chloe", "Omar", "Ingrid", "Sam",
+         "Noor", "Luca", "Hannah", "Diego", "Mei", "Rafael", "Grace", "Yusuf", "Freya", "Andre", "Keiko", "Nadia"]
+LAST = ["Ruiz", "Okafor", "Shah", "Lindqvist", "Moreau", "Park", "Hassan", "Brennan", "Castillo", "Novak", "Adeyemi",
+        "Tanaka", "Kowalski", "Reyes", "Bergström", "Mitchell", "Varga", "Sinclair", "Haddad", "Whitaker"]
+SYMBOLS = ["FXA-EQ", "NVD-EQ", "ACM-EQ", "BNDX", "TLT-BD", "VNQ-RE", "GLD-CM", "ORB-EQ", "SPY-IX", "AGG-BD"]
+# manufacturer, model name, identifier, os version, api level, build id, emulator
+DEVICES = [("Google", "sdk_gphone64_arm64", "sdk_gphone64_arm64", "16", "36", "BE4B.251210.005", True),
+           ("Google", "sdk_gphone16k_arm64", "sdk_gphone16k_arm64", "17", "37", "CP41.260831.007", True),
+           ("Google", "Pixel 9", "tokay", "16", "36", "BP4A.251205.006", False),
+           ("Google", "Pixel 8a", "akita", "16", "36", "BP4A.251205.006", False),
+           ("samsung", "Galaxy S25", "SM-S931U", "16", "36", "BP2A.250605.031.A3", False),
+           ("Google", "Pixel 10", "frankel", "17", "37", "CP41.260831.007", False)]
+CARRIERS = [("T-Mobile", "310", "260"), ("Verizon", "311", "480"), ("AT&T", "310", "410")]
+# version, release day (UTC); a customer adopts a release a few days later
+RELEASES = [("0.1.0-demo", "2000-01-01"), ("0.1.1-demo", "2026-10-08"), ("0.2.0-demo", "2026-10-14")]
+
+AGENTS = {"portfolio": ("PortfolioSpecialist", "portfolio-specialist", "ask_portfolio_specialist"),
+          "trades": ("TradesSpecialist", "trades-specialist", "ask_trades_specialist"),
+          "transfers": ("TransfersSpecialist", "transfers-specialist", "ask_transfers_specialist"),
+          "rebalance": ("RebalanceSpecialist", "rebalance-specialist", "ask_rebalance_specialist")}
+# tool -> backend service, method, route, db operation, table, statement, median ms
+TOOLS = {
+    "get_portfolio_breakdown": ("portfolio-service", "GET", "/v1/portfolio/breakdown", "SELECT", "holdings",
+                                "SELECT asset_class, SUM(quantity * price)::float8 AS value FROM holdings GROUP BY asset_class ORDER BY value DESC", 40),
+    "propose_rebalance": ("portfolio-service", "POST", "/v1/rebalance/proposals", "SELECT", "holdings",
+                          "SELECT asset_class, symbol, quantity, price FROM holdings", 300),
+    "apply_rebalance": ("portfolio-service", "POST", "/v1/rebalance/proposals/{id}/apply", "UPDATE", "holdings",
+                        "UPDATE holdings SET quantity = $1 WHERE symbol = $2", 150),
+    "list_pending_trades": ("trades-service", "GET", "/v1/trades", "SELECT", "pending_trades",
+                            "SELECT id, side, symbol, quantity FROM pending_trades WHERE status = 'pending' ORDER BY id", 25),
+    "propose_trade_change": ("trades-service", "POST", "/v1/trades/{id}/changes", "SELECT", "pending_trades",
+                             "SELECT id, side, symbol, quantity FROM pending_trades WHERE id = $1", 6),
+    "apply_trade_change": ("trades-service", "POST", "/v1/trades/{id}/changes/apply", "UPDATE", "pending_trades",
+                           "UPDATE pending_trades SET quantity = $1 WHERE id = $2", 14),
+    "propose_transfer": ("transfers-service", "POST", "/v1/transfers/proposals", "SELECT", "account",
+                         "SELECT balance FROM account WHERE id = $1", 8),
+    "apply_transfer": ("transfers-service", "POST", "/v1/transfers", "UPDATE", "account",
+                       "UPDATE account SET balance = balance + $1 WHERE id = $2", 60),
+}
+SYSTEM = {"Concierge": "You are the Concierge for Fakeco Securities, a pretend broker used for a demo. Be warm, brief, and clear. "
+                       "All data is fake. For portfolio questions, ask the portfolio specialist. For pending trades, ask the trades "
+                       "specialist. For adding or withdrawing cash, ask the transfers specialist. To rebalance the portfolio, hand off "
+                       "to the rebalance specialist, and send it every chip answer and the confirmation too."}
+
+
+START_FLOWS = {"portfolio": .28, "trades": .18, "transfer": .14, "transfer_direct": .08, "rebalance": .10, "general": .22}
+FLOWS = {"portfolio": ["portfolio"], "trades": ["trades_list", "trades_change", "trades_confirm"],
+         "transfer": ["transfer_form", "transfer_amount", "transfer_confirm"],
+         "transfer_direct": ["transfer_amount", "transfer_confirm"],
+         "rebalance": ["rb_start", "rb_risk", "rb_horizon", "rb_leave", "rb_confirm"], "general": ["general"]}
+CHIPS = ("Show my portfolio", "Show my pending trades", "Transfer money", "Rebalance my portfolio", "Risk level:", "Time horizon:",
+         "Leave alone:", "Leave nothing out")
+STEP_INTENT = {"portfolio": "portfolio", "trades_list": "pending trades", "trades_change": "change trade",
+               "trades_confirm": "confirm trade", "transfer_form": "transfer form", "transfer_amount": "transfer amount",
+               "transfer_confirm": "confirm transfer", "rb_start": "rebalance", "rb_risk": "rebalance: risk",
+               "rb_horizon": "rebalance: horizon", "rb_leave": "rebalance: leave", "rb_confirm": "rebalance: confirm",
+               "general": "free question"}
+OUTCOMES = [("ok", .86), ("slow_but_ok", .06), ("provider_429_retry", .03), ("tool_timeout_recovered", .02),
+            ("tool_timeout_failed", .02), ("abandoned", .01)]
+GENERAL_Q = [("What is my dividend income this year?", "I can't see dividend history in this chat yet. Your brokerage statement lists dividends by month, and I can show your holdings if that helps."),
+             ("How do index funds work?", "An index fund holds the same stocks as a market index, so you own a small slice of the whole market at a low fee. It rarely beats the market, but it rarely lags by much either."),
+             ("What's the difference between a Roth and a traditional IRA?", "A traditional IRA may give you a tax deduction now and taxes you on withdrawal. A Roth takes after-tax money now and withdrawals in retirement are generally tax free."),
+             ("Is now a good time to buy bonds?", "I can't time the market, and this is a demo with fake data. Bonds add stability and income, and I can show how much of your portfolio they are today."),
+             ("what does rebalancing even mean", "Rebalancing means moving money between asset classes so your mix matches the targets you want, for example selling some stocks after a rally to buy bonds."),
+             ("How much cash should I keep on hand?", "Many people keep three to six months of expenses outside their investments. Your own number depends on your income and plans.")]
+

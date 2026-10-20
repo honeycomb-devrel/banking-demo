@@ -1,4 +1,8 @@
-"""Backfill ~4 hours of synthetic card-authorization traces (23h ago -> 19h ago).
+"""Backfill ~4 hours of synthetic card-authorization traces (28h ago -> 24h ago).
+
+The root span carries only business fields and outcome: symptom fields
+(issuer.response_late, sla_breach, response_source) and infrastructure fields
+(gateway.node, cloud.region, card.bin) live on the issuer-side spans only.
 
 Normal traffic answers the card network well under the 4,000 ms issuer budget.
 Spikes hit Mastercard traffic only: the internal issuer-gateway node gw-mc-02
@@ -24,7 +28,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.trace import SpanKind, set_span_in_context, Status, StatusCode
 
-for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
+for line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")):
     line = line.strip()
     if "=" in line and not line.startswith("#"):
         k, v = line.split("=", 1)
@@ -50,7 +54,7 @@ def ln(median, sigma): return median * math.exp(rng.gauss(0, sigma))
 
 MIN = 60 * 10**9
 NOW = time.time_ns()
-START = NOW - 23 * 60 * MIN  # 23 hours ago
+START = NOW - 28 * 60 * MIN  # 28 hours ago
 END = START + 4 * 60 * MIN
 ISSUER_BUDGET_MS = 4000
 ACQUIRER_TIMEOUT_MS = 30000
@@ -137,7 +141,7 @@ def card(route, plat, cust_id, segment, tier, name=None, tenure=None):
     c = {"customer.id": cust_id, "customer.segment": segment, "customer.tier": tier,
          "customer.tenure_days": tenure or int(min(2400, max(3, ln(320, 1.0)))),
          "card.id": f"card_{rng.getrandbits(32):08x}", "wallet.id": f"wal_{rng.getrandbits(24):06x}",
-         "card.network": route[0], "card.bin_range": route[2], "card.bin": route[3],
+         "card.network": route[0], "card.bin_range": route[2],
          "card.issuer_bank": route[4], "card.product": product,
          "card.product_tier": "fleet" if segment == "fleet" else
              pick([("standard", .60), ("premium", .30), ("elite", .10)])[0],
@@ -220,7 +224,7 @@ def emit(t0):
               "program.stand_in_enabled": stip, "card.bin_range": cust["card.bin_range"]})
     gw_s = net_s + ln(35, .35)
     gw = sp("issuer-gateway", "ISO8583 0100 authorization", gw_s, net, SpanKind.SERVER,
-            dict(biz, **{"iso8583.mti": "0100", "gateway.node": node, "network.link.id": link,
+            dict(biz, **{"iso8583.mti": "0100", "card.bin": cust["_route"][3], "gateway.node": node, "network.link.id": link,
                          "cloud.region": region, "issuer.budget_ms": ISSUER_BUDGET_MS}))
     c = gw_s
     d = sp("issuer-gateway", "decode_iso8583", c, gw); c += ln(2, .3); d.end(ms(c))
@@ -361,10 +365,10 @@ def emit(t0):
     acq.set_attributes({"authorization.response_code": code_out, "acquirer.timed_out": timed_out})
     acq.end(ms(acq_e))
     root_e = acq_e + ln(25, .3)
-    root.set_attributes({"authorization.response_code": code_out, "authorization.response_source": source,
+    root.set_attributes({"authorization.response_code": code_out,
                          "authorization.decision": final, "terminal.wait_ms": round(root_e, 1),
-                         "issuer.response_late": late, "acquirer.timed_out": timed_out,
-                         "gateway.node": node, "cloud.region": region, **cost,
+                         "acquirer.timed_out": timed_out, "authorization.lost_sale": timed_out,
+                         "stand_in.liability_usd": cost["stand_in.liability_usd"],
                          **({"authorization.decline_reason": reason} if reason and source == "issuer" else {}),
                          **({"authorization.decline_reason": "issuer_unavailable"} if timed_out else {})})
     if timed_out:

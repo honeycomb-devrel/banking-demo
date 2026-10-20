@@ -1,4 +1,7 @@
-"""Backfill ~4 hours of synthetic card-authorization traces (28h ago -> 24h ago).
+"""Backfill ~4 hours of synthetic card-authorization traces (33h ago -> 29h ago).
+
+Only root spans (pos-terminal / checkout-web) are exported. Each run gets a
+unique run.id resource attribute.
 
 The root span carries only business fields and outcome: symptom fields
 (issuer.response_late, sla_breach, response_source) and infrastructure fields
@@ -21,14 +24,14 @@ Programs with stand-in (STIP) get a network approval at 4 s. The
 jit_funded_prepaid program has no stand-in: its cards wait for the late
 issuer response, and past 30 s the acquirer times out and declines (91).
 """
-import math, os, random, time
+import math, os, random, time, uuid
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.trace import SpanKind, set_span_in_context, Status, StatusCode
 
-for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
+for line in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")):
     line = line.strip()
     if "=" in line and not line.startswith("#"):
         k, v = line.split("=", 1)
@@ -37,13 +40,17 @@ for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"
 ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "https://api.honeycomb.io").rstrip("/") + "/v1/traces"
 HEADERS = {"x-honeycomb-team": os.environ["HONEYCOMB_API_KEY"]}
 VERSION = "2026.10.3"
+RUN_ID = f"run-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:6]}"
+ROOT_SERVICES = {"pos-terminal", "checkout-web"}
 
 providers = {}
 def tracer(svc):
     if svc not in providers:
         p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": VERSION,
-                                                     "deployment.environment.name": "production"}))
-        p.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=ENDPOINT, headers=HEADERS),
+                                                     "deployment.environment.name": "production",
+                                                     "run.id": RUN_ID}))
+        if svc in ROOT_SERVICES:  # child spans are built for timing but not exported
+            p.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=ENDPOINT, headers=HEADERS),
                                                 max_queue_size=300_000, max_export_batch_size=512,
                                                 schedule_delay_millis=200))
         providers[svc] = p
@@ -54,7 +61,7 @@ def ln(median, sigma): return median * math.exp(rng.gauss(0, sigma))
 
 MIN = 60 * 10**9
 NOW = time.time_ns()
-START = NOW - 28 * 60 * MIN  # 28 hours ago
+START = NOW - 33 * 60 * MIN  # 33 hours ago
 END = START + 4 * 60 * MIN
 ISSUER_BUDGET_MS = 4000
 ACQUIRER_TIMEOUT_MS = 30000
@@ -385,4 +392,4 @@ while t < END:
     t += int(rng.expovariate(rate) * 1e9)
 
 for p in providers.values(): p.shutdown()
-print(f"traces={n} late={late_n} acquirer_timeouts={to_n} worst_issuer_ms={worst:.0f} worst_root_ms={worst_root:.0f}")
+print(f"run_id={RUN_ID} traces={n} late={late_n} acquirer_timeouts={to_n} worst_issuer_ms={worst:.0f} worst_root_ms={worst_root:.0f}")

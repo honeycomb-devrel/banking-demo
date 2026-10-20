@@ -1,0 +1,82 @@
+"""Command line for the Concierge simulator: build, check, report, and optionally send."""
+import argparse, os, time
+from collections import Counter
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+from common import env, runlog
+from common.timeutil import MIN, fmt_utc, parse_utc
+from . import runtime
+from .runtime import LOGS, SPANS
+from .traffic import generate
+from .validate import collect, validate
+
+
+def report(convs, spans, start, endt):
+    print(f"\nconversations: {len(convs)}  turns: {sum(len(c['turns']) for c in convs)}  spans: {len(spans)}  log records: {len(LOGS.get_finished_logs())}")
+    print("spans by service:", dict(Counter(s['svc'] for s in spans).most_common()))
+    print("turn outcomes:", dict(Counter(t[4] for c in convs for t in c['turns']).most_common()))
+    print("conversations per day (UTC):", dict(sorted(Counter(fmt_utc(c['turns'][0][0])[:10] for c in convs).items())))
+    allt = [t for c in convs for t in c["turns"]]
+    print(f"distinct user messages: {len({t[5] for t in allt})}/{len(allt)}   distinct answers: {len({t[6] for t in allt if t[6]})}/{len([t for t in allt if t[6]])}")
+    print("\nfirst 20 conversations (turn, start, intent, input, outcome, duration):")
+    for c in convs[:20]:
+        cu = c["cust"]
+        print(f"- {c['id'][:8]} {cu['name']}, {cu['device'][1]}, {c['conn']}")
+        for i, (s, e, intent, kind, o, user, _) in enumerate(c["turns"], 1):
+            print(f"    t{i} {fmt_utc(s)[11:]} {intent:<18} {kind:<4} {o:<24} {(e - s) / 1e9:5.1f}s  {user[:48]!r}")
+
+
+def send(key):
+    """Export every span and log record in memory. Exits without returning when Honeycomb does not accept them."""
+    hdr = {"x-honeycomb-team": key}
+    te, le = OTLPSpanExporter(endpoint=env.otlp_url("traces"), headers=hdr), OTLPLogExporter(endpoint=env.otlp_url("logs"), headers=hdr)
+    sp, lg = SPANS.get_finished_spans(), LOGS.get_finished_logs()
+    results = [te.export(sp[i:i + 500]) for i in range(0, len(sp), 500)] + [le.export(lg[i:i + 500]) for i in range(0, len(lg), 500)]
+    te.shutdown(); le.shutdown()
+    if any(r.name != "SUCCESS" for r in results):
+        raise SystemExit("Honeycomb did not accept every batch. Nothing was written to runs.log; check the key and endpoint.")
+
+
+def main(argv=None):
+    env.load_env()
+    ap = argparse.ArgumentParser(prog="python3 -m concierge")
+    ap.add_argument("--start", required=True, help="UTC start, e.g. 2026-10-18T14:00Z")
+    ap.add_argument("--hours", type=float, default=6)
+    ap.add_argument("--per-day", type=float, default=150, help="conversations on an average weekday")
+    ap.add_argument("--customers", type=int, default=300)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--env-name", help="Honeycomb environment name that SIM_HONEYCOMB_API_KEY belongs to (recorded in runs.log)")
+    ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
+    a = ap.parse_args(argv)
+    runtime.RUN_ID = runlog.new_run_id()
+    start = parse_utc(a.start)
+    endt = start + int(a.hours * 60 * MIN)
+    if endt > time.time_ns() - 60 * MIN:
+        raise SystemExit(f"End {fmt_utc(endt)} is less than 1 h before now. Pick an earlier start.")
+    if not a.dry_run:
+        key = os.environ.get("SIM_HONEYCOMB_API_KEY")
+        if not (a.env_name and key):
+            raise SystemExit("Sending needs --env-name and SIM_HONEYCOMB_API_KEY in .env (or use --dry-run).")
+        if a.env_name == "trading-system-app":
+            raise SystemExit("Never send simulated data to trading-system-app.")
+        w = runlog.find_overlap(a.env_name, start, endt)
+        if w:
+            raise SystemExit(f"Window overlaps a run already in runs.log for env {a.env_name}: {w}")
+    print(f"window {fmt_utc(start)} -> {fmt_utc(endt)}  run.id {runtime.RUN_ID}")
+    convs = generate(start, endt, a.per_day, a.seed, a.customers)
+    spans, logs = collect()
+    errs = validate(spans, logs, start, endt)
+    report(convs, spans, start, endt)
+    if errs:
+        print(f"\nVALIDATION FAILED ({len(errs)}):")
+        for e in errs[:20]:
+            print("  ", e)
+        raise SystemExit(1)
+    print("\nvalidation passed (rules R1-R8)")
+    if a.dry_run:
+        return
+    send(key)
+    summary = f"run_id={runtime.RUN_ID} env={a.env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)}"
+    print(summary)
+    runlog.log_run("concierge-sim", summary)

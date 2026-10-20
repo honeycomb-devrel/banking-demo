@@ -3,7 +3,11 @@
 This repo generates synthetic telemetry for conference demos. Read `README.md` for the shape of the data
 and `OBJECTIVES.md` for the task list. Do the next open objective unless told otherwise.
 
-- Python 3, scripts at the repo root, no package layout yet. Dependencies are in `requirements.txt`.
+- Python 3. Packages: `common/` (shared helpers), `card_auth/`, `concierge/`, `tools/`, `legacy/` (do not extend). Run entry points from the
+  repo root as modules, for example `python3 -m concierge --dry-run ...`. Dependencies are in `requirements.txt` and `requirements-dev.txt`.
+- Run `python3 -m pytest` after every change to a generator, the validator, or a command line. Tests must not use the network, `.env` or the real `runs.log`
+  (`tests/conftest.py` enforces this). New validator rules need a passing and a failing case in `tests/test_validate.py`.
+- Keep import-time code free of side effects: no reading `.env`, no required keys, no sending. Put that in `main()`.
 - Never print or commit API keys. `.env` is ignored by git. Never put "moov" in telemetry.
 - Every generator needs `--dry-run`. Backfills must end at least 1 h before now and must not overlap data already in the target environment.
 - Give every span an explicit start and end time. Run the offline span checks (O3) before exporting.
@@ -13,3 +17,4 @@ and `OBJECTIVES.md` for the task list. Do the next open objective unless told ot
   and the new simulation environment (key `SIM_HONEYCOMB_API_KEY`). Do not send simulated data to `trading-system-app`.
 - Append one line per backfill to `runs.log`. Include the environment name for new runs.
 - Run long sends with `amp orb service start`, not `nohup` or `&`.
+- Track work in GitHub Issues (`gh issue`), not Linear.

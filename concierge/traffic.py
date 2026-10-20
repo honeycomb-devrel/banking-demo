@@ -1,0 +1,48 @@
+"""When conversations start (weekday/weekend level, Eastern daytime shape, noise) and the generation entry point."""
+import datetime as dt, math
+from zoneinfo import ZoneInfo
+
+from common.timeutil import MIN
+from .conversation import build_conv
+from .customers import make_customers
+from .runtime import LOGS, R, SPANS, reset_providers
+
+
+def hour_weights():
+    w = [.1, .06, .04, .03, .04, .1, .3, .6, .9, 1.0, 1.0, .95, .85, .9, 1.0, .95, .9, .85, .8, .7, .5, .35, .25, .15]
+    return [x / sum(w) for x in w]  # US Eastern hour of day: daytime peak, lunch dip
+
+
+def schedule(start, endt, per_day):
+    """Conversation start times: weekday/weekend level, Eastern daytime shape, day-to-day noise, Poisson counts per 10 min."""
+    et, hw, out, slot = ZoneInfo("America/New_York"), hour_weights(), [], 10 * MIN
+    day_f = {}
+    t = start
+    while t < endt - 15 * MIN:  # leave room for the last conversation to finish inside the window
+        local = dt.datetime.fromtimestamp(t / 1e9, et)
+        key = local.date()
+        if key not in day_f:
+            level = {5: .55, 6: .5, 0: 1.05, 4: .9}.get(key.weekday(), 1.0)
+            day_f[key] = level * math.exp(R.gauss(0, .12))
+        lam = per_day * day_f[key] * hw[local.hour] / 6
+        n = max(0, round(R.gauss(lam, math.sqrt(lam)))) if lam > 20 else sum(1 for _ in range(60) if R.random() < lam / 60)
+        out += [t + R.randrange(slot) for _ in range(n)]
+        t += slot
+    return sorted(out)
+
+
+def generate(start, endt, per_day, seed, ncust=300, min_turns=0):
+    R.seed(seed)
+    reset_providers()
+    SPANS.clear(); LOGS.clear()
+    customers = make_customers(ncust)
+    times = schedule(start, endt, per_day)
+    convs = []
+    while True:
+        for ts in times:
+            c = R.choices(customers, [x["habit"] for x in customers])[0]
+            convs.append(build_conv(c, ts))
+        if sum(len(v["turns"]) for v in convs) >= min_turns:
+            return convs
+        times = schedule(start, endt, per_day)  # self-test only: keep going until enough turns
+

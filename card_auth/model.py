@@ -1,74 +1,67 @@
-"""Backfill ~4 hours of synthetic card-authorization traces (33h ago -> 29h ago).
+"""Shared model for the synthetic card-authorization traces.
 
-Only root spans (pos-terminal / checkout-web) are exported. Each run gets a
-unique run.id resource attribute.
+Used by baseline.py (normal traffic) and outliers.py (slow
+spikes). Only root spans (pos-terminal / checkout-web) are exported. Child
+spans are built for timing only.
 
-The root span carries only business fields and outcome: symptom fields
-(issuer.response_late, sla_breach, response_source) and infrastructure fields
-(gateway.node, cloud.region, card.bin) live on the issuer-side spans only.
+The card, customer and merchant catalog comes from a fixed seed, so both
+scripts use the same ids. Traffic randomness uses a separate seed per run.
 
-Normal traffic answers the card network well under the 4,000 ms issuer budget.
-Spikes hit Mastercard traffic only: the internal issuer-gateway node gw-mc-02
-loses MIP sessions on link mc-mip-link-b, so responses wait for a free session.
-The gateway routes BIN range 5310-5319 (Summit Community Bank) to gw-mc-02.
-
-Summit's portfolio is mostly acct_fleetline fleet fuel cards held by a few
-large fleet customers who buy fuel in the southwest. So BubbleUp on the slow
-traces shows who and where is affected: platform account, fleet customers,
-fuel merchants, merchant.region=southwest -- as well as the root cause.
-Business attributes ride on every span (as Baggage + BaggageSpanProcessor
-would do), so any slow span carries them.
-  - 3 moderate spikes: issuer response ~4-5 s
-  - 1 major spike: issuer response ~30 s
-Programs with stand-in (STIP) get a network approval at 4 s. The
-jit_funded_prepaid program has no stand-in: its cards wait for the late
-issuer response, and past 30 s the acquirer times out and declines (91).
+Spikes hit one population: Summit Community Bank fleet cards (BIN 5310-5319,
+routed to issuer-gateway node gw-mc-02) used at QuickFuel Truck Plaza
+stores. All truck plazas are acquired by Frontier Fleet Acquiring, so the slow
+traces show several fleet customers behind the same acquirer.
 """
-import math, os, random, time, uuid
+import math, random
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.trace import SpanKind, set_span_in_context, Status, StatusCode
 
-for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")):
-    line = line.strip()
-    if "=" in line and not line.startswith("#"):
-        k, v = line.split("=", 1)
-        os.environ.setdefault(k, v.strip("\"'"))
+from common.env import otlp_url, require_key
 
-ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "https://api.honeycomb.io").rstrip("/") + "/v1/traces"
-HEADERS = {"x-honeycomb-team": os.environ["HONEYCOMB_API_KEY"]}
-VERSION = "2026.10.3"
-RUN_ID = f"run-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:6]}"
+VERSION = "2026.10.3"  # keep constant across runs
 ROOT_SERVICES = {"pos-terminal", "checkout-web"}
+ISSUER_BUDGET_MS = 4000
+ACQUIRER_TIMEOUT_MS = 30000
 
 providers = {}
+RUN_ID = None
+EXPORTER = None  # tests: one in-memory exporter that receives the spans of every service
+
+
+def init(run_id, exporter=None):
+    """Start a run. With no exporter, root spans go to Honeycomb (needs HONEYCOMB_API_KEY)."""
+    global RUN_ID, EXPORTER
+    RUN_ID, EXPORTER = run_id, exporter
+    providers.clear()
+
+
 def tracer(svc):
     if svc not in providers:
         p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": VERSION,
                                                      "deployment.environment.name": "production",
                                                      "run.id": RUN_ID}))
-        if svc in ROOT_SERVICES:  # child spans are built for timing but not exported
-            p.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=ENDPOINT, headers=HEADERS),
-                                                max_queue_size=300_000, max_export_batch_size=512,
-                                                schedule_delay_millis=200))
+        if EXPORTER is not None:
+            p.add_span_processor(SimpleSpanProcessor(EXPORTER))
+        elif svc in ROOT_SERVICES:  # child spans are built for timing but not exported
+            exporter = OTLPSpanExporter(endpoint=otlp_url("traces"),
+                                        headers={"x-honeycomb-team": require_key("HONEYCOMB_API_KEY")})
+            p.add_span_processor(BatchSpanProcessor(exporter, max_queue_size=300_000, max_export_batch_size=512,
+                                                    schedule_delay_millis=200))
         providers[svc] = p
     return providers[svc].get_tracer(svc)
 
-rng = random.Random(5150)
+
+def shutdown():
+    for p in providers.values():
+        p.shutdown()
+
+
+rng = random.Random(5150)  # catalog seed; scripts reseed for traffic after import
 def ln(median, sigma): return median * math.exp(rng.gauss(0, sigma))
 
-MIN = 60 * 10**9
-NOW = time.time_ns()
-START = NOW - 33 * 60 * MIN  # 33 hours ago
-END = START + 4 * 60 * MIN
-ISSUER_BUDGET_MS = 4000
-ACQUIRER_TIMEOUT_MS = 30000
-
-# (offset minutes from START, duration minutes, peak wait ms, label)
-SPIKES = [(50, 12, 4400, "moderate"), (115, 8, 4700, "moderate"),
-          (160, 5, 34000, "major"), (205, 10, 4300, "moderate")]
 
 def pick(options, w=1):
     r, acc = rng.random(), 0
@@ -77,17 +70,24 @@ def pick(options, w=1):
         if r < acc: return o
     return options[-1]
 
-BRANDS = [  # name, mcc, category, median amount, risk tier
-    ("Corner Coffee", "5814", "fast_food", 7, "low"),
-    ("FreshMart Grocery", "5411", "grocery", 62, "low"),
-    ("QuickFuel", "5541", "fuel", 48, "medium"),
-    ("City Parking", "7523", "parking", 14, "low"),
-    ("Hardware Hub", "5251", "hardware", 85, "low"),
-    ("BookNook", "5942", "bookstores", 28, "low"),
-    ("Urban Pharmacy", "5912", "pharmacy", 31, "medium"),
-    ("Bistro 9", "5812", "restaurants", 54, "low"),
-    ("RideNow", "4121", "rideshare", 23, "medium"),
-    ("CloudSoft", "5734", "software", 49, "high"),
+
+# acquirer id, acquirer name
+ACQUIRERS = {"keystone": ("acq_keystone", "Keystone Merchant Services"),
+             "lakeshore": ("acq_lakeshore", "Lakeshore Payments"),
+             "velocity": ("acq_velocity", "Velocity Acquiring"),
+             "frontier": ("acq_frontier", "Frontier Fleet Acquiring")}
+
+BRANDS = [  # name, mcc, category, median amount, risk tier, acquirer
+    ("Corner Coffee", "5814", "fast_food", 7, "low", "keystone"),
+    ("FreshMart Grocery", "5411", "grocery", 62, "low", "lakeshore"),
+    ("QuickFuel", "5541", "fuel", 48, "medium", "lakeshore"),
+    ("City Parking", "7523", "parking", 14, "low", "velocity"),
+    ("Hardware Hub", "5251", "hardware", 85, "low", "lakeshore"),
+    ("BookNook", "5942", "bookstores", 28, "low", "keystone"),
+    ("Urban Pharmacy", "5912", "pharmacy", 31, "medium", "lakeshore"),
+    ("Bistro 9", "5812", "restaurants", 54, "low", "keystone"),
+    ("RideNow", "4121", "rideshare", 23, "medium", "velocity"),
+    ("CloudSoft", "5734", "software", 49, "high", "velocity"),
 ]
 REGIONS = {"TX": "southwest", "AZ": "southwest", "NM": "southwest", "CO": "mountain", "IL": "midwest",
            "OH": "midwest", "OR": "west", "WA": "west", "CA": "west", "GA": "southeast", "FL": "southeast",
@@ -105,19 +105,24 @@ FLEET_CITIES = [  # truck-stop fuel locations used by fleet drivers
     ("El Paso", "TX", "79927", 31.650, -106.290), ("Laredo", "TX", "78045", 27.590, -99.480),
 ]
 
-def store(b, city, name=None, median=None):
+
+def store(b, city, name=None, median=None, acquirer=None):
+    acq_id, acq_name = ACQUIRERS[acquirer or b[5]]
     return {"merchant.id": f"mer_{rng.getrandbits(24):06x}", "merchant.name": name or b[0],
             "merchant.mcc": b[1], "merchant.category": b[2], "merchant.risk_tier": b[4],
             "merchant.city": city[0], "merchant.state": city[1], "merchant.postal_code": city[2],
             "merchant.region": REGIONS[city[1]], "merchant.country": "US",
             "merchant.geo.lat": round(city[3] + rng.uniform(-.03, .03), 4),
             "merchant.geo.lon": round(city[4] + rng.uniform(-.03, .03), 4),
+            "acquirer.id": acq_id, "acquirer.name": acq_name,
             "_median": median or b[3]}
+
 
 # Each brand has 4 store locations in different cities -> 40 merchant ids
 STORES = [store(b, city) for b in BRANDS for city in rng.sample(CITIES, 4)]
-# Truck-stop fuel stores in the southwest -> 6 merchant ids
-FLEET_STORES = [store(BRANDS[2], c, name="QuickFuel Truck Plaza", median=180) for c in FLEET_CITIES]
+# Truck-stop fuel stores in TX, all acquired by Frontier Fleet Acquiring
+FLEET_STORES = [store(BRANDS[2], c, name="QuickFuel Truck Plaza", median=180, acquirer="frontier")
+                for c in FLEET_CITIES]
 
 # account id, program, weight, stand-in enabled, platform tier
 PLATFORMS = [("acct_fleetline", "fleet_fuel_cards", .25, True, "enterprise"),
@@ -137,10 +142,11 @@ BIN_ROUTES = [
 ]
 SUMMIT = ("mastercard", 0, "5310-5319", "531094", "Summit Community Bank", "gw-mc-02", "mc-mip-link-b", "us-east-2")
 
-# Large fleet customers on Summit-issued fleet cards: name, share of Summit fleet cards
-FLEET_CUSTOMERS = [("Lone Star Logistics", .75), ("Mesa Freight Lines", .10), ("Gulf Coast Delivery", .08),
-                   ("Red Rock Haulers", .07)]
+# Fleet customers on Summit-issued fleet cards: name, share of Summit fleet cards
+FLEET_CUSTOMERS = [("Lone Star Logistics", .35), ("Mesa Freight Lines", .25), ("Gulf Coast Delivery", .22),
+                   ("Red Rock Haulers", .18)]
 FLEET_IDS = {n: f"cus_{rng.getrandbits(32):08x}" for n, _ in FLEET_CUSTOMERS}
+
 
 def card(route, plat, cust_id, segment, tier, name=None, tenure=None):
     product = "prepaid" if plat[1] == "jit_funded_prepaid" else \
@@ -158,9 +164,11 @@ def card(route, plat, cust_id, segment, tier, name=None, tenure=None):
     if name: c["customer.name"] = name
     return c
 
+
 def consumer():
     return f"cus_{rng.getrandbits(32):08x}", pick([("consumer", .80), ("small_business", .20)])[0], \
         pick([("standard", .75), ("premium", .25)])[0]
+
 
 CARDS = []
 for _ in range(2000):  # other banks: random mix of programs, consumers and merchants
@@ -170,36 +178,36 @@ FLEET_TENURE = {n: int(rng.uniform(900, 2200)) for n in FLEET_IDS}
 for _ in range(500):  # Summit Community Bank (~20% of traffic): mostly fleet cards
     if rng.random() < .90:
         name = pick(FLEET_CUSTOMERS)[0]
-        plat = FLEET_JIT if name == "Lone Star Logistics" and rng.random() < .35 else FLEETLINE
+        plat = FLEET_JIT if rng.random() < .30 else FLEETLINE
         CARDS.append(card(SUMMIT, plat, FLEET_IDS[name], "fleet", "business", name, FLEET_TENURE[name]))
     else:
         cid, seg, tier = consumer()
         CARDS.append(card(SUMMIT, pick(PLATFORMS[1:], 2), cid, seg, tier))
+# The population a spike hits: Summit fleet cards (used at truck plazas)
+AFFECTED_CARDS = [c for c in CARDS if c["_route"] is SUMMIT and c["customer.segment"] == "fleet"]
 
 INTERCHANGE = {"credit": 0.018, "debit": 0.008, "prepaid": 0.012}
 
-def spike_at(t_ns):
-    for off, dur, peak, label in SPIKES:
-        s = START + off * MIN
-        e = s + dur * MIN
-        if s <= t_ns < e:
-            x = (t_ns - s) / (e - s)
-            return peak, label, math.sin(math.pi * x)  # ramp up, then down
-    return None
 
 def bucket(a):
     return "<$10" if a < 10 else "$10-50" if a < 50 else "$50-200" if a < 200 else ">$200"
 
-def emit(t0):
+
+def emit(t0, spike=None, cust=None, st=None):
+    """Emit one trace that starts at t0 (epoch ns).
+
+    spike: (peak_ms, f) where f in 0..1 is the ramp position, or None.
+    It slows only cards routed to gw-mc-02. cust/st force card and store.
+    """
     ms = lambda m: t0 + int(m * 1_000_000)
     def sp(svc, name, start, parent=None, kind=SpanKind.INTERNAL, attrs=None):
         ctx = set_span_in_context(parent) if parent is not None else None
         return tracer(svc).start_span(name, context=ctx, kind=kind, start_time=ms(start),
                                       attributes={**biz, **(attrs or {})})  # baggage on every span
 
-    cust = rng.choice(CARDS)
+    cust = cust or rng.choice(CARDS)
     fleet = cust["customer.segment"] == "fleet"
-    st = rng.choice(FLEET_STORES) if fleet and rng.random() < .92 else rng.choice(STORES)
+    st = st or (rng.choice(FLEET_STORES) if fleet and rng.random() < .92 else rng.choice(STORES))
     net_name, _, _, _, _, node, link, region = cust["_route"]
     stip, program, product = cust["program.stand_in_enabled"], cust["platform.program"], cust["card.product"]
     entry = "chip" if fleet else pick([("contactless", .60), ("chip", .25), ("ecommerce", .12), ("swipe", .03)])[0]
@@ -222,46 +230,34 @@ def emit(t0):
               kind=SpanKind.CLIENT, attrs=dict(biz, **{"terminal.target_ms": 2000}))
     acq_s = ln(25, .3)
     acq = sp("acquirer-gateway", "authorize", acq_s, root, SpanKind.SERVER,
-             {"acquirer.name": "demo-acquirer", "card.network": net_name, "payment.amount": amount,
-              "merchant.id": st["merchant.id"], "merchant.region": st["merchant.region"],
-              "acquirer.timeout_ms": ACQUIRER_TIMEOUT_MS})
+             {"card.network": net_name, "acquirer.timeout_ms": ACQUIRER_TIMEOUT_MS})
     net_s = acq_s + ln(25, .3)
     net = sp("card-network", "route_authorization", net_s, acq, SpanKind.SERVER,
-             {"network.name": net_name, "iso8583.mti": "0100", "network.issuer_timeout_ms": ISSUER_BUDGET_MS,
-              "program.stand_in_enabled": stip, "card.bin_range": cust["card.bin_range"]})
+             {"network.name": net_name, "iso8583.mti": "0100", "network.issuer_timeout_ms": ISSUER_BUDGET_MS})
     gw_s = net_s + ln(35, .35)
     gw = sp("issuer-gateway", "ISO8583 0100 authorization", gw_s, net, SpanKind.SERVER,
-            dict(biz, **{"iso8583.mti": "0100", "card.bin": cust["_route"][3], "gateway.node": node, "network.link.id": link,
-                         "cloud.region": region, "issuer.budget_ms": ISSUER_BUDGET_MS}))
+            {"iso8583.mti": "0100", "card.bin": cust["_route"][3], "gateway.node": node,
+             "network.link.id": link, "cloud.region": region, "issuer.budget_ms": ISSUER_BUDGET_MS})
     c = gw_s
     d = sp("issuer-gateway", "decode_iso8583", c, gw); c += ln(2, .3); d.end(ms(c))
-    rt = sp("issuer-gateway", "route_by_bin", c, gw,
-            attrs={"card.bin_range": cust["card.bin_range"], "gateway.node": node, "cloud.region": region})
+    rt = sp("issuer-gateway", "route_by_bin", c, gw, attrs={"gateway.node": node, "cloud.region": region})
     c += ln(1, .3); rt.end(ms(c))
     tv = sp("token-vault", "detokenize_pan", c, gw, SpanKind.SERVER,
             {"token.type": "network_token" if entry in ("contactless", "ecommerce") else "pan"})
     c += ln(22, .35); tv.end(ms(c))
 
     c += ln(3, .3)
-    auth = sp("authorization-service", "decide_authorization", c, gw, SpanKind.SERVER,
-              {"payment.amount": amount, "card.network": net_name, "merchant.id": st["merchant.id"],
-               "merchant.mcc": st["merchant.mcc"], "merchant.region": st["merchant.region"],
-               "customer.id": cust["customer.id"], "customer.segment": cust["customer.segment"],
-               "customer.tier": cust["customer.tier"], "transaction.type": tx_type,
-               "platform.account_id": cust["platform.account_id"], "platform.program": program,
-               **({"customer.name": cust["customer.name"]} if "customer.name" in cust else {})})
+    auth = sp("authorization-service", "decide_authorization", c, gw, SpanKind.SERVER)
     c += 1
     decision, code, reason = "approved", "00", None
 
     s = sp("card-controls-service", "evaluate_spend_controls", c, auth, SpanKind.SERVER); c += ln(25, .35)
     if rng.random() < 0.015:
         decision, code, reason = "declined", "57", rng.choice(["mcc_blocked", "velocity_limit"])
-    s.set_attributes({"controls.result": reason or "pass", "merchant.mcc": st["merchant.mcc"]}); s.end(ms(c))
+    s.set_attributes({"controls.result": reason or "pass"}); s.end(ms(c))
 
     if decision == "approved":
-        f = sp("fraud-service", "score_authorization", c, auth, SpanKind.SERVER,
-               {"customer.id": cust["customer.id"], "customer.tenure_days": cust["customer.tenure_days"],
-                "merchant.risk_tier": st["merchant.risk_tier"]})
+        f = sp("fraud-service", "score_authorization", c, auth, SpanKind.SERVER)
         mm = sp("model-serving", "infer_risk_model", c + ln(5, .3), f, SpanKind.SERVER,
                 {"model.name": "auth-risk-gbm", "model.version": "v41"})
         dur = ln(70, .4)
@@ -276,7 +272,7 @@ def emit(t0):
 
     if decision == "approved":
         w = sp("wallet-balance-service", "reserve_funds", c, auth, SpanKind.SERVER,
-               {"wallet.jit_funding": program == "jit_funded_prepaid", "customer.id": cust["customer.id"]})
+               {"wallet.jit_funding": program == "jit_funded_prepaid"})
         q = sp("wallet-balance-service", "SELECT wallet_balances FOR UPDATE", c + 3, w, SpanKind.CLIENT,
                {"db.system.name": "postgresql", "db.operation.name": "SELECT"})
         qd = ln(18, .5); q.end(ms(c + 3 + qd)); c += 3 + qd + ln(8, .3)
@@ -294,8 +290,7 @@ def emit(t0):
         idur = ln(55, .4); i.end(ms(c + 4 + idur)); c += 4 + idur + ln(6, .3); l.end(ms(c))
 
     h = sp("webhook-dispatcher", "enqueue issuing.authorization.created", c, auth, SpanKind.PRODUCER,
-           {"messaging.system": "kafka", "messaging.destination.name": "platform-webhooks",
-            "platform.account_id": cust["platform.account_id"]})
+           {"messaging.system": "kafka", "messaging.destination.name": "platform-webhooks"})
     c += ln(22, .4); h.end(ms(c))
     c += ln(4, .3)
     auth.set_attributes({"authorization.decision": decision, "authorization.response_code": code,
@@ -304,10 +299,9 @@ def emit(t0):
 
     # Response path: acquire a MIP session on this node's link, then send 0110
     wait, link_state, in_use, queue = ln(1.5, .5), "healthy", rng.randint(4, 18), rng.randint(0, 3)
-    spike = spike_at(t0) if node == "gw-mc-02" else None
     sess = sp("issuer-gateway", "mip.session.acquire", c, gw)
-    if spike:
-        peak, label, f = spike
+    if spike and node == "gw-mc-02":
+        peak, f = spike
         link_state, in_use, queue = "degraded", 32, int(40 + 400 * f)
         if rng.random() < 0.3 + 0.7 * f:
             wait = peak * (0.75 + 0.25 * f) * rng.uniform(0.95, 1.05)
@@ -318,8 +312,7 @@ def emit(t0):
     c += wait
     sess.set_attributes({"gateway.session_pool.max": 32, "gateway.session_pool.in_use": in_use,
                          "gateway.session_pool.wait_ms": round(wait, 1), "gateway.queue_depth": queue,
-                         "gateway.node": node, "network.link.id": link, "network.link.state": link_state,
-                         "cloud.region": region})
+                         "gateway.node": node, "network.link.id": link, "network.link.state": link_state})
     sess.end(ms(c))
     snd = sp("issuer-gateway", "send_iso8583_0110", c, gw, SpanKind.CLIENT, {"iso8583.mti": "0110"})
     c += ln(4, .3); snd.end(ms(c))
@@ -334,31 +327,23 @@ def emit(t0):
         net_e = gw_s + ISSUER_BUDGET_MS + ln(45, .3)
         net.add_event("stand_in.decision", {"stip.response_code": "00"}, timestamp=ms(net_e - 5))
         gw.set_status(Status(StatusCode.ERROR, "Issuer response after network timeout; stand-in decided"))
-        gw.add_event("response.discarded_by_network", {"late_by_ms": round(issuer_ms - ISSUER_BUDGET_MS)}, timestamp=ms(c))
     elif late and c + ln(30, .3) > acq_deadline:
         # No stand-in and the issuer is slower than the acquirer will wait
         timed_out = True
         source, code_out, final = "acquirer_timeout", "91", "declined"
         net_e = acq_deadline
-        net.add_event("issuer.timeout", {"issuer.timeout_ms": ISSUER_BUDGET_MS, "stand_in.available": False},
-                      timestamp=ms(gw_s + ISSUER_BUDGET_MS))
         net.set_status(Status(StatusCode.ERROR, "Request cancelled by acquirer timeout"))
         gw.set_status(Status(StatusCode.ERROR, "Issuer response after acquirer timeout; transaction declined"))
-        gw.add_event("response.discarded_by_network", {"late_by_ms": round(issuer_ms - ISSUER_BUDGET_MS)}, timestamp=ms(c))
     else:
         source, code_out, final = "issuer", code, decision
         net_e = c + ln(30, .3)
         if late:
-            net.add_event("issuer.timeout", {"issuer.timeout_ms": ISSUER_BUDGET_MS, "stand_in.available": False},
-                          timestamp=ms(gw_s + ISSUER_BUDGET_MS))
             gw.set_status(Status(StatusCode.ERROR, "Issuer response exceeded 4,000 ms budget"))
     stand_in = late and stip
-    cost = {"authorization.sla_breach": late, "stand_in.liability_usd": amount if stand_in else 0.0,
-            "authorization.lost_sale": timed_out}
+    liability = amount if stand_in else 0.0
     gw.set_attributes({"network.link.state": link_state, "issuer.response_ms": round(issuer_ms, 1),
-                       "issuer.overrun_ms": round(max(0, issuer_ms - ISSUER_BUDGET_MS), 1),
                        "issuer.response_late": late, "network.stand_in": stand_in,
-                       "authorization.decision": decision, "authorization.response_code": code, **cost})
+                       "authorization.sla_breach": late})
     gw.end(ms(c))
     net.set_attributes({"network.stand_in": stand_in, "network.response_source": source,
                         "network.response_code": code_out})
@@ -366,7 +351,6 @@ def emit(t0):
     if timed_out:
         acq_e = acq_deadline
         acq.set_status(Status(StatusCode.ERROR, "No response from network within 30,000 ms"))
-        acq.add_event("acquirer.timeout", {"acquirer.timeout_ms": ACQUIRER_TIMEOUT_MS}, timestamp=ms(acq_e))
     else:
         acq_e = net_e + ln(20, .3)
     acq.set_attributes({"authorization.response_code": code_out, "acquirer.timed_out": timed_out})
@@ -375,21 +359,10 @@ def emit(t0):
     root.set_attributes({"authorization.response_code": code_out,
                          "authorization.decision": final, "terminal.wait_ms": round(root_e, 1),
                          "acquirer.timed_out": timed_out, "authorization.lost_sale": timed_out,
-                         "stand_in.liability_usd": cost["stand_in.liability_usd"],
+                         "stand_in.liability_usd": liability,
                          **({"authorization.decline_reason": reason} if reason and source == "issuer" else {}),
                          **({"authorization.decline_reason": "issuer_unavailable"} if timed_out else {})})
     if timed_out:
         root.set_status(Status(StatusCode.ERROR, "Authorization timed out at terminal"))
     root.end(ms(root_e))
-    return late, issuer_ms, timed_out, root_e
-
-t, n, late_n, to_n, worst, worst_root = START, 0, 0, 0, 0, 0
-while t < END:
-    late, im, to, re = emit(t)
-    n += 1; late_n += late; to_n += to; worst = max(worst, im); worst_root = max(worst_root, re)
-    hours = (t - START) / (60 * MIN)
-    rate = 0.5 * (0.85 + 0.3 * math.sin(2 * math.pi * hours / 4))  # traces per second
-    t += int(rng.expovariate(rate) * 1e9)
-
-for p in providers.values(): p.shutdown()
-print(f"run_id={RUN_ID} traces={n} late={late_n} acquirer_timeouts={to_n} worst_issuer_ms={worst:.0f} worst_root_ms={worst_root:.0f}")
+    return late, timed_out, root_e
