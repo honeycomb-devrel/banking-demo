@@ -40,8 +40,8 @@ def report_runaway(convs):
     for c in runaway:
         r, (s, e, *_) = c["runaway"], c["turns"][0]
         toks = r["input_tokens"]
-        print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(s)[5:16]}  assets {r['assets']:>3}  model calls {r['calls']:>3}  "
-              f"input tokens {toks[0]:,} -> {toks[len(toks) // 2]:,} -> {toks[-1]:,}  {c['turns'][0][4]} ({OVERFLOW_ERROR})  {(e - s) / 1e9:.0f}s")
+        print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(s)[5:16]}  assets {r['assets']:>3}  model calls {r['calls']:>2}  tool calls {r['tool_calls']:>3}  "
+              f"input tokens {toks[0]:,} -> {toks[len(toks) // 2]:,} -> {toks[-1]:,}  {c['turns'][0][4]}: specialist {OVERFLOW_ERROR}, Concierge answered  {(e - s) / 1e9:.0f}s")
 
 
 def send(key):

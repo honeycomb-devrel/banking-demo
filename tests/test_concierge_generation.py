@@ -271,25 +271,56 @@ class TestRunawayValuation:
             assert 5 <= len(hours) <= 8
             assert len({int(h // 4) for h in hours}) >= 3  # at least three of the six 4-hour slots, not one cluster
 
+    def specialist_chats(self, ss):
+        return sorted((s for s in ss if s["name"].startswith("chat") and s["a"]["gen_ai.agent.name"] == "PortfolioSpecialist"), key=lambda s: s["start"])
+
     def test_input_tokens_grow_on_every_call_and_the_last_one_is_over_the_limit(self, story_sim):
         for c, ss in self.runs(story_sim):
-            chats = sorted((s for s in ss if s["name"].startswith("chat") and s["a"]["gen_ai.agent.name"] == "PortfolioSpecialist"), key=lambda s: s["start"])
+            chats = self.specialist_chats(ss)
             tokens = [s["a"]["gen_ai.usage.input_tokens"] for s in chats]
-            assert tokens == c["runaway"]["input_tokens"] and len(tokens) > 30
+            assert tokens == c["runaway"]["input_tokens"] and len(tokens) >= 4
             assert all(a < b for a, b in zip(tokens, tokens[1:]))
             assert max(tokens[:-1]) <= catalog.CONTEXT_LIMIT_TOKENS < tokens[-1]
             assert chats[-1]["err"] and not any(s["err"] for s in chats[:-1])
 
-    def test_the_overflow_error_travels_up_and_is_not_a_tool_timeout(self, story_sim):
+    def test_each_model_call_asks_for_ten_tools_that_run_before_the_next_call(self, story_sim):
+        for c, ss in self.runs(story_sim):
+            chats = self.specialist_chats(ss)
+            tools = sorted((s for s in ss if s["a"].get("gen_ai.tool.name") in ("list_assets", "get_asset_valuation")), key=lambda s: s["start"])
+            asked = [len([p for p in json.loads(s["a"]["gen_ai.output.messages"])[0]["parts"] if p["type"] == "tool_call"]) for s in chats[:-1]]
+            assert asked[0] == 1 and set(asked[1:-1]) == {catalog.RUNAWAY_BATCH}  # the listing first, then ten at a time (the last batch may be shorter)
+            assert 1 <= asked[-1] <= catalog.RUNAWAY_BATCH and len(tools) == sum(asked) == c["runaway"]["tool_calls"]
+            at = 0
+            for chat, nxt, n in zip(chats, chats[1:], asked):
+                batch = tools[at:at + n]; at += n
+                assert all(chat["end"] <= t["start"] and t["end"] <= nxt["start"] for t in batch)
+                assert max(t["start"] for t in batch) < min(t["end"] for t in batch)  # side by side, not one after the other
+                assert len({t["a"]["gen_ai.tool.call.id"] for t in batch}) == n
+
+    def test_the_specialist_fails_and_the_concierge_recovers_with_an_answer(self, story_sim):
         for c, ss in self.runs(story_sim):
             erred = {s["name"]: s["a"]["error.type"] for s in ss if s["err"] and "error.type" in s["a"]}
-            for name in ("invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", "invoke_agent Concierge", "POST /chat"):
-                assert erred[name] == catalog.OVERFLOW_ERROR
-            root = next(s for s in ss if s["pid"] is None)
-            assert root["err"] and root["a"]["error.type"] == catalog.OVERFLOW_ERROR
+            assert {n for n, t in erred.items() if t == catalog.OVERFLOW_ERROR} == {
+                "invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", f"chat {catalog.MODEL}"}
+            assert [s["name"] for s in ss if s["err"]].count("POST") == 1 and set(erred.values()) == {catalog.OVERFLOW_ERROR, "400"}  # only the provider's HTTP 400 besides
             assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
             assert c["turns"][0][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
-            assert (root["end"] - root["start"]) / MS > 30_000  # no 30 s app timeout: the turn runs until the provider rejects it
+            # the Concierge, the API and the app do not fail: the Concierge has an answer, made after the ask_ tool ended
+            conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
+            ask = next(s for s in ss if s["name"] == "execute_tool ask_portfolio_specialist")
+            final = max((s for s in ss if s["name"].startswith("chat") and s["a"]["gen_ai.agent.name"] == "Concierge"), key=lambda s: s["start"])
+            assert not conc["err"] and final["start"] >= ask["end"] and not final["err"]
+            answer = json.loads(conc["a"]["gen_ai.output.messages"])[0]["parts"][0]["content"]
+            assert answer and answer == c["turns"][0][6] and "ContextWindowExceededError" in json.loads(final["a"]["gen_ai.input.messages"])[-1]["parts"][0]["response"]
+            root = next(s for s in ss if s["pid"] is None)
+            assert not root["err"] and root["a"]["http.response.status_code"] == 200 and not next(s for s in ss if s["name"] == "POST /chat")["err"]
+
+    def test_the_recovered_turn_scores_low_on_completeness(self, story_sim):
+        agents = {(s["tid"], s["sid"]): s for s in story_sim.spans if s["name"] == "invoke_agent Concierge"}
+        runaway_tids = {ss[0]["tid"] for _, ss in self.runs(story_sim)}
+        scores = [r.attributes["gen_ai.evaluation.score.value"] for r in story_sim.raw_logs if r.attributes.get("gen_ai.evaluation.name") == "completeness"
+                  and agents[(r.trace_id, r.span_id)]["tid"] in runaway_tids]
+        assert len(scores) == len(runaway_tids) and all(.1 <= x <= .3 for x in scores)
 
     def test_every_chat_span_can_be_priced_and_no_other_span_carries_cost(self, story_sim):
         for _, ss in self.runs(story_sim):
@@ -308,7 +339,7 @@ class TestRunawayValuation:
             n = len(json.loads(listing["a"]["gen_ai.tool.call.result"]))
             assert n == c["runaway"]["assets"] and 100 <= n <= 200
             valued = [s["a"]["gen_ai.tool.call.arguments"] for s in ss if s["a"].get("gen_ai.tool.name") == "get_asset_valuation"]
-            assert len(valued) == len(set(valued)) == c["runaway"]["calls"] - 2  # one call is the listing, the last model call is the rejected one
+            assert len(valued) == len(set(valued)) == c["runaway"]["tool_calls"] - 1  # one tool call is the listing
             counts.add(n)
         assert len(counts) > 5
 

@@ -4,15 +4,25 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
+
+
+RECOVERY = ["I'm sorry, {first}. Valuing all {n} of your holdings in one go was more than my portfolio specialist could handle, so it stopped "
+            "before it finished. I can show your allocation by asset class instead, or value a smaller group, such as your ten largest positions.",
+            "{first}, I couldn't finish that. You hold {n} assets, and the specialist ran out of room while valuing them one by one. "
+            "Want your allocation by asset class, or a valuation of just your top positions?",
+            "That was too big for me to do in one request: {n} separate valuations were more than my specialist could keep track of. "
+            "I can break it up by asset class, or start with your largest holdings. Which would you like?"]
 
 
 def msg_user(t): return {"role": "user", "parts": [{"type": "text", "content": t}]}
 def msg_asst(t): return {"role": "assistant", "parts": [{"type": "text", "content": t}]}
 def msg_call(i, n, a): return {"role": "assistant", "parts": [{"type": "tool_call", "id": i, "name": n, "arguments": a}]}
 def msg_resp(i, r): return {"role": "user", "parts": [{"type": "tool_call_response", "id": i, "response": r}]}
+def msg_calls(cs): return {"role": "assistant", "parts": [{"type": "tool_call", "id": i, "name": n, "arguments": a} for i, n, a in cs]}
+def msg_resps(rs): return {"role": "user", "parts": [{"type": "tool_call_response", "id": i, "response": r} for i, r in rs]}
 def out_of(m, reason): return [{**m, "finish_reason": reason}]
 
 
@@ -107,7 +117,7 @@ class Turn:
         hist = conv["hist"]
         user = msg_user(p["user"])
         conc_over = 960
-        err = None  # (message, type) once an error is travelling up
+        err = spec_err = None  # (message, type) once an error is travelling up; spec_err: a specialist failure the Concierge recovers from
         answer = p["final_answer"]
         spans_up = [conc]  # error/ends propagate: innermost ... outermost, each ended just after its child
 
@@ -135,7 +145,13 @@ class Turn:
                     t = self.chat(sname, aname, spec, t, [msg_user(p["question"])], out_of(msg_asst(p["spec_answer"]), "end_turn"),
                                   "end_turn", spec_over, rl_key == "spec1", slow=slow_chat)
                 elif runaway:
-                    t, err = self.runaway(sname, aname, spec, t, spec_over)
+                    t, spec_err = self.runaway(sname, aname, spec, t, spec_over)
+                    if spec_err:  # the specialist failed and says nothing; its parent, the Concierge, handles the failure and still answers
+                        for sp in (spec, ask):
+                            t += ms(R.uniform(1, 3)); end(sp, t, *spec_err)
+                        answer = p["final_answer"] = R.choice(RECOVERY).format(first=conv["cust"]["first"], n=len(p["holdings"]))
+                        t = self.chat(orch, "Concierge", conc, t + ms(1), hist + [user, call, msg_resp(call_id, f"{spec_err[1]}: {spec_err[0]}")],
+                                      out_of(msg_asst(answer), "end_turn"), "end_turn", conc_over, rl_key == "conc2")
                 else:
                     tcall_id = toolu()
                     tcall = msg_call(tcall_id, p["tool"], p["args"])
@@ -151,7 +167,7 @@ class Turn:
                         p["spec_answer"], p["final_answer"] = sa, answer
                         t = self.chat(sname, aname, spec, t, [msg_user(p["question"]), tcall, msg_resp(tcall_id, result)],
                                       out_of(msg_asst(sa), "end_turn"), "end_turn", spec_over, rl_key == "spec2")
-                if not err:
+                if not err and not spec_err:
                     spec.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(p["spec_answer"]), "end_turn")))
                     ask.set_attributes({"gen_ai.tool.call.result": p["spec_answer"]})
                     end(spec, t); end(ask, t)
@@ -178,7 +194,7 @@ class Turn:
             e = t + net() + ms(R.uniform(15, 60))
             cerr = (f'Backend reported an error: {{"message":"Something went wrong…","type":"{err[1]}"}}', "java.io.IOException") if err else None
         if cerr:
-            cli.set_attribute("error.type", OVERFLOW_ERROR if runaway else cerr[1])  # a failed timeout stays IOException, as the app reports it
+            cli.set_attribute("error.type", cerr[1])
             cli.set_status(Status(StatusCode.ERROR, cerr[0]))
             cli.add_event("exception", {"exception.type": "java.io.IOException" if err else cerr[1], "exception.message": cerr[0]}, timestamp=e)
             log(lg_cli, e, "chat request failed: IOException", SeverityNumber.ERROR, {"app.screen.name": "MainActivity"}, cli)
@@ -191,33 +207,40 @@ class Turn:
         return self
 
     def runaway(self, sname, aname, spec, t, over):
-        """The specialist lists the customer's assets, then values them one tool call at a time. Every result stays in the context and
-        every model call sends all of it again, so input tokens climb until a call is over CONTEXT_LIMIT_TOKENS and the provider
-        rejects it. Returns (end, (message, type)); the error travels up like a tool timeout does."""
+        """The specialist lists the customer's assets, then values them in batches: one model call asks for RUNAWAY_BATCH valuations at
+        once, the tools run side by side, and the next model call reads all the results and asks for the next batch. Every result stays in
+        the context and every model call sends all of it again, so input tokens climb until a call is over CONTEXT_LIMIT_TOKENS and the
+        provider rejects it. Returns (end, (message, type)); the error travels up like a tool timeout does."""
         p = self.plan
         first = msg_user(p["question"])
         msgs, chars, ctx = [first], [len(jd(first))], tok(jd(first))  # ctx: tokens of the messages so far, without the fixed overhead
-        calls = [("list_assets", {}, p["result"], p["srv"])] + [
-            ("get_asset_valuation", {"symbol": h["symbol"]}, asset_valuation(h, fmt_utc(self.t0)[:10], p["history_days"]), {"asset.symbol": h["symbol"]}) for h in p["holdings"]]
-        self.info = {"assets": len(p["holdings"]), "calls": 0, "input_tokens": []}
-        for step in calls + [None]:  # None: the final answer, if the context ever survived every asset
+        day = fmt_utc(self.t0)[:10]
+        valuations = [("get_asset_valuation", {"symbol": h["symbol"]}, asset_valuation(h, day, p["history_days"]), {"asset.symbol": h["symbol"]})
+                      for h in p["holdings"]]
+        batches = [[("list_assets", {}, p["result"], p["srv"])]] + [valuations[i:i + RUNAWAY_BATCH] for i in range(0, len(valuations), RUNAWAY_BATCH)]
+        self.info = {"assets": len(p["holdings"]), "calls": 0, "tool_calls": 0, "input_tokens": []}
+        for batch in batches + [None]:  # None: the final answer, if the context ever survived every asset
             in_tok = over + ctx
             fail = (f"prompt is too long: {in_tok} tokens > {CONTEXT_LIMIT_TOKENS} maximum", OVERFLOW_ERROR) if in_tok > CONTEXT_LIMIT_TOKENS else None
-            if step:
-                name, args, result, srv = step
-                call_id = toolu(); call = msg_call(call_id, name, args)
+            if batch:
+                ids = [toolu() for _ in batch]
+                call = msg_calls([(i, name, args) for i, (name, args, _, _) in zip(ids, batch)])
                 reply, reason = out_of(call, "tool_use"), "tool_use"
             else:
                 reply, reason = out_of(msg_asst(p["spec_answer"]), "end_turn"), "end_turn"
             # model calls get slower with the size of the prompt: about 1 s per 80k tokens on top of the usual latency
             t = self.chat(sname, aname, spec, t, clip(msgs, chars), reply, reason, over, slow=1 + in_tok / 80_000, in_tok=in_tok, fail=fail)
             self.info["calls"] += 1; self.info["input_tokens"].append(in_tok)
-            if fail or not step:
+            if fail or not batch:
                 return t, fail
-            t, _ = self.tool(sname, aname, spec, t + ms(1), call_id, False, {"tool": name, "args": args, "result": result, "srv": srv})
-            for m in (call, msg_resp(call_id, result)):
+            # the tools of one batch run side by side; the next model call starts when the slowest one is back
+            ends = [self.tool(sname, aname, spec, t + ms(1 + R.uniform(0, 4)), i, False, {"tool": name, "args": args, "result": result, "srv": srv})[0]
+                    for i, (name, args, result, srv) in zip(ids, batch)]
+            t = max(ends)
+            self.info["tool_calls"] += len(batch)
+            for m in (call, msg_resps([(i, b[2]) for i, b in zip(ids, batch)])):
                 msgs.append(m); chars.append(len(jd(m)))
-            ctx += tok(jd(call)) + tok(result)
+            ctx += tok(jd(call)) + sum(tok(b[2]) for b in batch)
 
     def tool(self, sname, aname, spec, s, call_id, timeout, p=None):
         """execute_tool in the specialist -> CLIENT call -> tool backend SERVER span -> DB span. Returns (end, error).

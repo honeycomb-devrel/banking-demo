@@ -6,9 +6,10 @@ BACKEND_VERSION = "0.1.0-demo"
 TOOL_LIMIT_MS, APP_TIMEOUT_MS = 8000, 30000
 # Runaway valuation scenario. 200,000 tokens is the context window of the model. A single-asset valuation result is 2,700-5,500 tokens
 # (252-520 days of price history, depending on the account), so even the smallest portfolio (100 assets, at least 269,000 tokens of results)
-# carries more than the window: the specialist overflows it after 35-75 assets, whatever the asset count.
+# carries more than the window: the specialist overflows it after 40-70 assets (4-8 batches of 10 tool calls), whatever the asset count.
 CONTEXT_LIMIT_TOKENS = 200_000
 OVERFLOW_ERROR = "ContextWindowExceededError"
+RUNAWAY_BATCH = 10  # tool calls the model asks for in one request (after the one call that lists the assets)
 RUNAWAY_FLOW, RUNAWAY_OUTCOME = "valuation", "context_overflow"  # a scenario of its own: not in START_FLOWS or OUTCOMES, so only beats start it
 
 FIRST = ["Dana", "Marcus", "Priya", "Jordan", "Elena", "Tomás", "Aisha", "Wei", "Chloe", "Omar", "Ingrid", "Sam",

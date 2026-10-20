@@ -67,24 +67,28 @@ passing case and a failing case in `test_validate.py`.
 
 A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) starts 5-8 conversations per 24 h at random times of the day. Each one
 is a single turn: "what is each of my investments worth?". The Concierge asks `PortfolioSpecialist`, which only has `list_assets` and
-`get_asset_valuation` (one asset per call). It lists the customer's 100-200 assets (`customers.holdings`), then values them one by one.
-Every result stays in the context and every `chat` call sends it all again, so `gen_ai.usage.input_tokens` climbs from about 650.
+`get_asset_valuation` (one asset per call). The specialist lists the customer's 100-200 assets (`customers.holdings`), then values them in
+batches: one model call asks for 10 valuations at once (`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model
+call reads all 10 results and asks for the next 10. Every result stays in the context and every `chat` call sends it all again, so
+`gen_ai.usage.input_tokens` climbs from about 650 by about 35,000 per batch.
 
 | Setting | Value | Where |
 | --- | --- | --- |
 | Context window | 200,000 tokens (`CONTEXT_LIMIT_TOKENS`) | `catalog.py` |
 | One valuation result | 2,700-5,500 tokens (252-520 days of closes, set per customer) | `script.asset_valuation` |
-| Smallest portfolio | 100 assets = at least 269,000 tokens of results | so every runaway turn overflows, after 35-75 assets |
-| Overflow | the model call with input over the limit gets HTTP 400, `error.type` `ContextWindowExceededError`; the error goes up through `invoke_agent PortfolioSpecialist`, `execute_tool ask_portfolio_specialist`, `invoke_agent Concierge` and `POST /chat` | `turn.Turn.runaway` |
-| Client | The root `POST` ends with `error.type` `ContextWindowExceededError` (a failed timeout stays `java.io.IOException`). The turn runs 1.5-3 min, so the 30 s app timeout does not apply (that is the `abandoned` outcome); R1 caps any span at 10 min. | |
+| Smallest portfolio | 100 assets = at least 269,000 tokens of results | so every runaway turn overflows, after 6-9 model calls (40-70 assets) |
+| Overflow | the model call with input over the limit (200,000-245,000 tokens) gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error and the specialist has no output. | `turn.Turn.runaway` |
+| Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
+| Duration | 20-80 s, so the 30 s app timeout would not hold; the app waits for it (streamed request). R1 caps any span at 10 min. | |
 
 - Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
+  Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent` and
   `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`).
 - `gen_ai.input.messages` on these `chat` spans keeps the first message and the newest ones within 32,000 characters and says how many
   messages it left out. The token counts are those of the whole history.
 - `--runaway 12-16` starts the scenario in any window, also without `--story` (the story beat only covers 2026-09-22..10-06); the count is per 24 h, so a 6 h window gets a quarter of it. Used for trial runs in free windows.
-- The dry run prints each runaway conversation: asset count, model calls, input tokens at the start, middle and end, and the duration.
+- The dry run prints each runaway conversation: asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
 
 ## The current goal
 
