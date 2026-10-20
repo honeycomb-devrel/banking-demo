@@ -83,6 +83,7 @@ Every result stays in the context and every `chat` call sends it all again, so `
   `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`).
 - `gen_ai.input.messages` on these `chat` spans keeps the first message and the newest ones within 32,000 characters and says how many
   messages it left out. The token counts are those of the whole history.
+- `--runaway 12-16` starts the scenario in any window, also without `--story` (the story beat only covers 2026-09-22..10-06); the count is per 24 h, so a 6 h window gets a quarter of it. Used for trial runs in free windows.
 - The dry run prints each runaway conversation: asset count, model calls, input tokens at the start, middle and end, and the duration.
 
 ## The current goal

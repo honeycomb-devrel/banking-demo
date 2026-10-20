@@ -65,6 +65,7 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--customer-seed", type=int, help="seed for the customer pool (default: --seed); keep it fixed to get the same people on every day")
     ap.add_argument("--story", action="store_true", help="apply the story beats in concierge/beats.py")
+    ap.add_argument("--runaway", metavar="MIN-MAX", help="start MIN-MAX runaway valuation conversations per 24 h in this window (a trial outside the story dates; works with or without --story)")
     ap.add_argument("--env-name", help="Honeycomb environment name that SIM_HONEYCOMB_API_KEY belongs to (recorded in runs.log)")
     ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
     a = ap.parse_args(argv)
@@ -84,6 +85,8 @@ def main(argv=None):
             raise SystemExit(f"Window overlaps a run already in runs.log for env {a.env_name}: {w}")
     print(f"window {fmt_utc(start)} -> {fmt_utc(endt)}  run.id {runtime.RUN_ID}")
     beats.ACTIVE[:] = beats.STORY if a.story else []
+    if a.runaway:
+        beats.ACTIVE.append(beats.Beat("runaway valuation trial", start, endt, runaway=tuple(int(x) for x in a.runaway.split("-"))))
     convs = generate(start, endt, a.per_day, a.seed, a.customers, pool_seed=a.customer_seed)
     spans, logs = collect()
     errs = validate(spans, logs, start, endt)
