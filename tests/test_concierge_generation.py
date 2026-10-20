@@ -5,7 +5,7 @@ from collections import defaultdict
 import pytest
 
 from common.timeutil import MIN, parse_utc
-from concierge import catalog
+from concierge import beats, catalog
 from concierge.customers import alloc, app_version, make_customers
 from concierge.runtime import LOGS, MS, R
 from concierge.script import plan_for
@@ -216,6 +216,21 @@ class TestEvaluations:
             assert not root["err"] and r.timestamp > root["end"]
             assert r.attributes["app.feedback.tapped_at_unix_nano"] == r.timestamp
             assert (r.attributes["gen_ai.evaluation.score.label"], r.attributes["gen_ai.evaluation.score.value"]) in {("up", 1), ("down", 0)}
+
+
+class TestBeats:
+    def test_a_beat_changes_only_what_it_names_and_only_inside_its_window(self, monkeypatch):
+        lo, hi = START + 2 * 60 * MIN, START + 4 * 60 * MIN
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("t", lo, hi, tool_timeout={"get_portfolio_breakdown": 1.0})])
+        sim = build(seed=5, hours=6)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+
+        def timeouts(intent, inside):
+            ts = [t[4] for c in sim.convs for t in c["turns"] if t[2] == intent and (lo <= t[0] < hi) == inside]
+            return sum(o.startswith("tool_timeout") for o in ts) / len(ts)
+        assert timeouts("portfolio", True) > .8       # every portfolio call that would have been fine times out
+        assert timeouts("portfolio", False) < .15
+        assert timeouts("pending trades", True) < .15  # another tool in the same window is untouched
 
 
 class TestCustomers:

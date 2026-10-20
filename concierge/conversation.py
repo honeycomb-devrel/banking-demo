@@ -5,6 +5,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from common.timeutil import fmt_utc
+from . import beats
 from .catalog import CHIPS, FLOWS, OUTCOMES, STEP_INTENT
 from .customers import app_version
 from .evals import emit_evals
@@ -37,7 +38,7 @@ def build_conv(c, t_start):
     t = boot + ms(R.uniform(2500, 9000))
     # script: flows chained until enough steps
     n = R.choices(range(1, 7), [.18, .34, .30, .10, .05, .03])[0]
-    weights = dict(c["pref"])
+    weights = beats.flow_weights(t, c["pref"])
     if not c["trades"]:
         weights["trades"] *= .3
     steps = []
@@ -52,7 +53,11 @@ def build_conv(c, t_start):
     while i < len(steps):
         step = steps[i]
         plan = plan_for(step, c, conv, day)
-        o = R.choices([x[0] for x in OUTCOMES], [x[1] for x in OUTCOMES])[0]
+        w = beats.outcome_weights(t, ver, OUTCOMES)
+        o = R.choices(list(w), list(w.values()))[0]
+        p_to = beats.tool_timeout(t, plan["tool"])
+        if p_to and o == "ok" and R.random() < p_to:
+            o = "tool_timeout_failed" if R.random() < .4 else "tool_timeout_recovered"
         if o.startswith("tool_timeout") and not plan["tool"]:
             o = "ok"  # a timeout needs a tool call
         turn = Turn({}, conv, plan, o, t).run(tr, lg, cli_attrs)

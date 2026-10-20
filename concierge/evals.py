@@ -2,6 +2,7 @@
 from opentelemetry._logs import LogRecord, SeverityNumber
 from opentelemetry.trace import TraceFlags
 
+from . import beats
 from .catalog import BACKEND_VERSION, MODEL, PROVIDER
 from .runtime import R, logger_for, ms
 
@@ -18,7 +19,7 @@ def emit_evals(turn):
     elif o == "tool_timeout_recovered" and p["tool"]:
         comp, rel, hal = ok(.3, .5), ok(.8, .95), 0.0
     else:
-        comp, rel, hal = ok(.85, 1), ok(.85, 1), (ok(.4, .7) if (R.random() < .08 and not p["agent"]) else 0.0)
+        comp, rel, hal = ok(.85, 1), ok(.85, 1), (ok(.4, .7) if (R.random() < beats.hallucination(turn.t0, .08) and not p["agent"]) else 0.0)
     why = {"completeness": f"The agent {'completed' if comp >= .7 else 'did not complete'} the request ({p['step']}). Outcome: {o}.",
            "relevance": f"Routing and tool choice {'match' if rel >= .7 else 'drift from'} the request: {p['agent'] or 'answered directly'}.",
            "hallucination": "No unsupported claims." if hal <= .2 else "The answer states generic figures not grounded in any tool result."}

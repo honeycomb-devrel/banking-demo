@@ -3,6 +3,7 @@ import datetime as dt, math
 from zoneinfo import ZoneInfo
 
 from common.timeutil import MIN
+from . import beats
 from .conversation import build_conv
 from .customers import make_customers
 from .runtime import LOGS, R, SPANS, reset_providers
@@ -24,18 +25,21 @@ def schedule(start, endt, per_day):
         if key not in day_f:
             level = {5: .55, 6: .5, 0: 1.05, 4: .9}.get(key.weekday(), 1.0)
             day_f[key] = level * math.exp(R.gauss(0, .12))
-        lam = per_day * day_f[key] * hw[local.hour] / 6
+        lam = per_day * day_f[key] * hw[local.hour] / 6 * beats.volume(t + slot // 2)
         n = max(0, round(R.gauss(lam, math.sqrt(lam)))) if lam > 20 else sum(1 for _ in range(60) if R.random() < lam / 60)
         out += [t + R.randrange(slot) for _ in range(n)]
         t += slot
     return sorted(out)
 
 
-def generate(start, endt, per_day, seed, ncust=300, min_turns=0):
-    R.seed(seed)
+def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None):
+    """pool_seed picks the customers (default: seed), so runs for different days can share the same people."""
+    R.seed(seed if pool_seed is None else pool_seed)
     reset_providers()
     SPANS.clear(); LOGS.clear()
     customers = make_customers(ncust)
+    if pool_seed is not None:
+        R.seed(seed)
     times = schedule(start, endt, per_day)
     convs = []
     while True:

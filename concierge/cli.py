@@ -6,7 +6,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 
 from common import env, runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
-from . import runtime
+from . import beats, runtime
 from .runtime import LOGS, SPANS
 from .traffic import generate
 from .validate import collect, validate
@@ -46,6 +46,8 @@ def main(argv=None):
     ap.add_argument("--per-day", type=float, default=150, help="conversations on an average weekday")
     ap.add_argument("--customers", type=int, default=300)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--customer-seed", type=int, help="seed for the customer pool (default: --seed); keep it fixed to get the same people on every day")
+    ap.add_argument("--story", action="store_true", help="apply the story beats in concierge/beats.py")
     ap.add_argument("--env-name", help="Honeycomb environment name that SIM_HONEYCOMB_API_KEY belongs to (recorded in runs.log)")
     ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
     a = ap.parse_args(argv)
@@ -64,7 +66,8 @@ def main(argv=None):
         if w:
             raise SystemExit(f"Window overlaps a run already in runs.log for env {a.env_name}: {w}")
     print(f"window {fmt_utc(start)} -> {fmt_utc(endt)}  run.id {runtime.RUN_ID}")
-    convs = generate(start, endt, a.per_day, a.seed, a.customers)
+    beats.ACTIVE[:] = beats.STORY if a.story else []
+    convs = generate(start, endt, a.per_day, a.seed, a.customers, pool_seed=a.customer_seed)
     spans, logs = collect()
     errs = validate(spans, logs, start, endt)
     report(convs, spans, start, endt)
@@ -75,8 +78,10 @@ def main(argv=None):
         raise SystemExit(1)
     print("\nvalidation passed (rules R1-R8)")
     if a.dry_run:
-        return
+        return len(convs), len(spans), len(LOGS.get_finished_logs())
+    n_logs = len(LOGS.get_finished_logs())
     send(key)
     summary = f"run_id={runtime.RUN_ID} env={a.env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)}"
     print(summary)
     runlog.log_run("concierge-sim", summary)
+    return len(convs), len(spans), n_logs

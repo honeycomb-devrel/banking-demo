@@ -13,7 +13,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | Path | What it does | Status |
 | --- | --- | --- |
 | `card_auth/` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. `model.py` is the shared model, `baseline.py` and `outliers.py` are the command lines. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
-| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R8, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | New. Not yet sent anywhere. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
+| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R8, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use: 2026-09-22..10-06 was backfilled into `simulated-ai-in-finance-demo` (see `runs.log`). The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
 | `tools/emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. Run with `python3 -m tools.emit_trading_evals <target>`. | In use. Fixed, see "Known pitfalls". |
 | `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`). | In use. |
 | `legacy/` | Earlier versions and one-off stories of the card-auth demo (`card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py`) and the one-message-per-trace Concierge prototype (`concierge_traffic.py`, not the shape of the real app, see below). Run as `python3 -m legacy.<name>`. Most have no `--dry-run` and send as soon as they run. | Legacy. Keep for reference. No tests. |
@@ -35,7 +35,9 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R8 and `collect()`. |
-| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. |
+| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores. `STORY` is the 2026-09-22..10-06 story. Off unless `--story`. |
+| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. |
 
 ## Tests
 

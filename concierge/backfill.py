@@ -1,0 +1,46 @@
+"""Backfill several days, one run per day, oldest first. A day already in runs.log for the environment is skipped.
+
+    python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env> --dry-run
+
+A day is 24 h from --start; 04:00Z is midnight US Eastern during daylight time. Every day uses the same customer pool and a
+different seed, and applies the story beats of concierge/beats.py (unless --no-story).
+"""
+import argparse
+
+from common import runlog
+from common.timeutil import MIN, fmt_utc, parse_utc
+from . import cli
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python3 -m concierge.backfill")
+    ap.add_argument("--start", required=True, help="UTC start of day 1, e.g. 2026-09-22T04:00Z")
+    ap.add_argument("--days", type=int, default=14)
+    ap.add_argument("--per-day", type=float, default=250, help="conversations on an average weekday")
+    ap.add_argument("--seed", type=int, default=1000, help="day i uses seed + i")
+    ap.add_argument("--customer-seed", type=int, default=1)
+    ap.add_argument("--env-name")
+    ap.add_argument("--no-story", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    start, total, sent = parse_utc(a.start), [0, 0, 0], []
+    for i in range(a.days):
+        s, e = start + i * 24 * 60 * MIN, start + (i + 1) * 24 * 60 * MIN
+        if not a.dry_run and a.env_name and runlog.find_overlap(a.env_name, s, e):
+            print(f"day {i + 1} {fmt_utc(s)}: already in runs.log, skipped")
+            continue
+        args = ["--start", fmt_utc(s), "--hours", "24", "--per-day", str(a.per_day), "--seed", str(a.seed + i),
+                "--customer-seed", str(a.customer_seed)]
+        args += ["--dry-run"] if a.dry_run else ["--env-name", a.env_name or ""]
+        args += [] if a.no_story else ["--story"]
+        n = cli.main(args)
+        total = [x + y for x, y in zip(total, n)]
+        sent.append((fmt_utc(s)[:10], *n))
+    print("\nper day (date, conversations, spans, log records):")
+    for row in sent:
+        print("  ", *row)
+    print(f"total: {total[0]} conversations, {total[1]} spans, {total[2]} log records, {total[1] + total[2]} events")
+
+
+if __name__ == "__main__":
+    main()

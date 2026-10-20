@@ -19,7 +19,7 @@ DEVICES = [("Google", "sdk_gphone64_arm64", "sdk_gphone64_arm64", "16", "36", "B
            ("Google", "Pixel 10", "frankel", "17", "37", "CP41.260831.007", False)]
 CARRIERS = [("T-Mobile", "310", "260"), ("Verizon", "311", "480"), ("AT&T", "310", "410")]
 # version, release day (UTC); a customer adopts a release a few days later
-RELEASES = [("0.1.0-demo", "2000-01-01"), ("0.1.1-demo", "2026-10-08"), ("0.2.0-demo", "2026-10-14")]
+RELEASES = [("0.0.9-demo", "2000-01-01"), ("0.1.0-demo", "2026-09-29"), ("0.1.1-demo", "2026-10-08"), ("0.2.0-demo", "2026-10-14")]
 
 AGENTS = {"portfolio": ("PortfolioSpecialist", "portfolio-specialist", "ask_portfolio_specialist"),
           "trades": ("TradesSpecialist", "trades-specialist", "ask_trades_specialist"),

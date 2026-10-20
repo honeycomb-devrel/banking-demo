@@ -5,7 +5,7 @@ import pytest
 
 from common import runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
-from concierge import cli
+from concierge import backfill, cli
 
 PAST = ["--start", "2025-01-06T12:00Z", "--hours", "1", "--per-day", "100"]
 
@@ -124,3 +124,14 @@ class TestSend:
         with pytest.raises(SystemExit, match="did not accept"):
             cli.main([*PAST, "--env-name", "sim-a"])
         assert runs_log() == ""
+
+
+def test_backfill_sends_one_run_per_day_and_skips_days_already_in_runs_log(sent, monkeypatch):
+    monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", "key-1")
+    day1 = ["--start", "2025-01-06T05:00Z", "--env-name", "sim-a", "--per-day", "60"]
+    backfill.main([*day1, "--days", "2"])
+    assert len(sent) == 2 and len(runs_log().splitlines()) == 2
+    backfill.main([*day1, "--days", "3"])  # days 1 and 2 are done; only day 3 is sent
+    lines = runs_log().splitlines()
+    assert len(sent) == 3 and len(lines) == 3
+    assert "window=2025-01-08T05:00:00Z..2025-01-09T05:00:00Z" in lines[2]

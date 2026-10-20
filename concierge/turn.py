@@ -2,6 +2,7 @@
 from opentelemetry._logs import SeverityNumber
 from opentelemetry.trace import Status, StatusCode
 
+from . import beats
 from .catalog import AGENTS, APP_TIMEOUT_MS, MODEL, PROVIDER, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 
@@ -25,6 +26,7 @@ class Turn:
     def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False):
         """One model call. rl: first attempt gets HTTP 429 and is retried. stall: provider hangs until the caller gives up."""
         tr = tracer(svc)
+        slow *= beats.chat_slow(self.t0)
         out_tok = tok(jd(out))
         in_tok = overhead + tok(jd(msgs_in))
         a = {**self.base, "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent, "gen_ai.request.model": MODEL,
@@ -173,7 +175,7 @@ class Turn:
         elif outcome == "slow_but_ok":
             d = ms(R.uniform(2000, 6000))
         else:
-            d = ms(max(4, ln(median, .5)))
+            d = ms(max(4, ln(median, .5) * beats.tool_slow(self.t0, p["tool"])))
         e = s + d
         o = lambda x: min(ms(x), d // 25)  # small offsets, shrunk for very short calls
         tool_sp = start(tracer(sname), f"execute_tool {p['tool']}", INTERNAL, spec, s, {
