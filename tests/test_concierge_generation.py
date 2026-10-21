@@ -259,6 +259,13 @@ class TestRunawayValuation:
         assert not [c for c in plain.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
         assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}  # the plain-run outcome check stays as it is
 
+    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_05(self):
+        day = 24 * 60 * MIN
+        t = parse_utc("2026-08-21T04:00Z")
+        while t < parse_utc("2026-10-06T04:00Z"):
+            assert next((b.runaway for b in beats.STORY if b.start <= t < b.end and b.runaway), None) == (5, 8), t
+            t += day
+
     def test_the_whole_run_passes_the_validator(self, story_sim):
         assert validate(story_sim.spans, story_sim.logs, story_sim.lo, story_sim.hi) == []
 

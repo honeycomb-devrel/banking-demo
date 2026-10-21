@@ -36,7 +36,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R8 and `collect()`. |
 | `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. |
-| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` is the 2026-09-22..10-06 story. Off unless `--story`. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality) and the 2026-09-22..10-06 two weeks. Off unless `--story`. |
 | `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. |
 
 ## Tests
