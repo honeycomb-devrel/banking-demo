@@ -244,13 +244,27 @@ def story_sim():
 
 
 class TestRunawayValuation:
-    """Issue #2: one turn whose context grows with every tool call until the model call is over the context limit."""
+    """Issue #2: a turn inside an ordinary conversation whose context grows with every tool call until the model call is over the limit."""
 
     def runs(self, sim):
-        """(conversation, spans of its only trace) for each runaway conversation."""
-        traces = by_trace(sim.spans)
-        by_cid = {next(s["a"]["gen_ai.conversation.id"] for s in ss if s["name"] == "invoke_agent Concierge"): ss for ss in traces.values()}
+        """(conversation, spans of the trace of its runaway turn) for each conversation that has one."""
+        by_cid = {}
+        for ss in by_trace(sim.spans).values():
+            conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
+            if conc["a"]["app.scenario"] == "context_overflow":
+                by_cid[conc["a"]["gen_ai.conversation.id"]] = ss
         return [(c, by_cid[c["id"]]) for c in sim.convs if "runaway" in c]
+
+    def test_runaway_turns_sit_inside_ordinary_conversations_at_different_positions(self, story_sim):
+        runs = [c for c, _ in self.runs(story_sim)]
+        assert len(runs) >= 15
+        for c in runs:
+            r = c["runaway"]
+            assert c["turns"][r["turn"]][4] == catalog.RUNAWAY_OUTCOME and sum(t[4] == catalog.RUNAWAY_OUTCOME for t in c["turns"]) == 1
+            assert (c["turns"][r["turn"]][0], c["turns"][r["turn"]][1]) == (r["start"], r["end"]) and len(c["turns"]) <= 6
+        assert any(len(c["turns"]) > 1 for c in runs)                                  # other requests in the same conversation
+        assert {c["runaway"]["turn"] for c in runs} >= {0, 1}                           # first, and later in the conversation
+        assert any(c["runaway"]["turn"] < len(c["turns"]) - 1 for c in runs)           # the conversation goes on after the recovery
 
     def test_the_beat_gates_the_scenario_and_the_story_has_it(self, story_sim):
         assert any(b.runaway for b in beats.STORY)
@@ -259,10 +273,10 @@ class TestRunawayValuation:
         assert not [c for c in plain.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
         assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}  # the plain-run outcome check stays as it is
 
-    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_05(self):
+    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_20(self):
         day = 24 * 60 * MIN
         t = parse_utc("2026-08-21T04:00Z")
-        while t < parse_utc("2026-10-06T04:00Z"):
+        while t < parse_utc("2026-10-21T04:00Z"):
             assert next((b.runaway for b in beats.STORY if b.start <= t < b.end and b.runaway), None) == (5, 8), t
             t += day
 
@@ -272,7 +286,7 @@ class TestRunawayValuation:
     def test_five_to_eight_runaway_conversations_a_day_spread_over_the_day(self, story_sim):
         per_day = defaultdict(list)
         for c, _ in self.runs(story_sim):
-            per_day[(c["turns"][0][0] - START) // (24 * 60 * MIN)].append((c["turns"][0][0] - START) / (60 * MIN) % 24)
+            per_day[(c["runaway"]["start"] - START) // (24 * 60 * MIN)].append((c["runaway"]["start"] - START) / (60 * MIN) % 24)
         assert sorted(per_day) == [0, 1, 2]
         for hours in per_day.values():
             assert 5 <= len(hours) <= 8
@@ -311,14 +325,14 @@ class TestRunawayValuation:
                 "invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", f"chat {catalog.MODEL}"}
             assert [s["name"] for s in ss if s["err"]].count("POST") == 1 and set(erred.values()) == {catalog.OVERFLOW_ERROR, "400"}  # only the provider's HTTP 400 besides
             assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
-            assert c["turns"][0][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
+            assert c["turns"][c["runaway"]["turn"]][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
             # the Concierge, the API and the app do not fail: the Concierge has an answer, made after the ask_ tool ended
             conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
             ask = next(s for s in ss if s["name"] == "execute_tool ask_portfolio_specialist")
             final = max((s for s in ss if s["name"].startswith("chat") and s["a"]["gen_ai.agent.name"] == "Concierge"), key=lambda s: s["start"])
             assert not conc["err"] and final["start"] >= ask["end"] and not final["err"]
             answer = json.loads(conc["a"]["gen_ai.output.messages"])[0]["parts"][0]["content"]
-            assert answer and answer == c["turns"][0][6] and "ContextWindowExceededError" in json.loads(final["a"]["gen_ai.input.messages"])[-1]["parts"][0]["response"]
+            assert answer and answer == c["turns"][c["runaway"]["turn"]][6] and "ContextWindowExceededError" in json.loads(final["a"]["gen_ai.input.messages"])[-1]["parts"][0]["response"]
             root = next(s for s in ss if s["pid"] is None)
             assert not root["err"] and root["a"]["http.response.status_code"] == 200 and not next(s for s in ss if s["name"] == "POST /chat")["err"]
 

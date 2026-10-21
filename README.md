@@ -65,8 +65,9 @@ passing case and a failing case in `test_validate.py`.
 
 ### Runaway valuation scenario (issue #2)
 
-A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) starts 5-8 conversations per 24 h at random times of the day. Each one
-is a single turn: "what is each of my investments worth?". The Concierge asks `PortfolioSpecialist` about the customer's account
+A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) picks 5-8 of the ordinary conversations of each 24 h at random. In each
+one the customer asks, at a flow boundary (first, later, or last), "what is each of my investments worth?"; before and after it the conversation
+is as usual (up to 6 turns). The valuation turn is the runaway turn. The Concierge asks `PortfolioSpecialist` about the customer's account
 (`ACC-nnnnnnnn`, stable per customer). The specialist only has `list_assets(account_id)` and `get_asset_valuation(account_id, asset_id)`.
 It lists the customer's 100-200 assets (`customers.holdings`), then values them in batches: one model call asks for 10 valuations at once
 (`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model call reads all 10 results and asks for the next 10.
@@ -89,8 +90,8 @@ results. Span n+1 holds span n's input, then span n's request (its `gen_ai.outpu
   Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent` and
   `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`).
-- `--runaway 12-16` starts the scenario in any window, also without `--story` (the story beat only covers 2026-09-22..10-06); the count is per 24 h, so a 6 h window gets a quarter of it. Used for trial runs in free windows.
-- The dry run prints each runaway conversation: asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
+- `--runaway 12-16` picks that many conversations per 24 h in any window, also without `--story` (the story beat only covers 2026-09-22..10-06); the count is per 24 h, so a 6 h window gets a quarter of it. Used for trial runs in free windows.
+- The dry run prints each conversation with a runaway turn (which turn of how many): asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
 - Sent so far (`runs.log`): 2026-10-15 and 10-17 have older shapes (200,000-token budget, clipped history, no account id); they cannot be deleted.
 
 ## The current goal
@@ -237,5 +238,6 @@ cp .env-example .env                           # then fill in the keys; never co
 - Never print or commit an API key.
 - Never put "moov" in telemetry.
 - Backfill windows end at least 1 h before now. Never send into a window that already has data in the same environment.
+- If a Honeycomb environment is deleted and created again, record it before the next send: `python3 -c "from common import runlog; runlog.reset_env('NAME')"`. Runs for that `env=` before the `env-reset` line stop counting as data (the overlap guard ignores them). Honeycomb keeps about 60 days, so a rebuild starts at most 60 days back.
 - Keep `service.version` and `deployment.environment.name` fixed within a dataset, except where a deploy is part of the story.
 - Always run `--dry-run` first and read the plan.

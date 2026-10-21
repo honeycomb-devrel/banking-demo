@@ -20,7 +20,7 @@ def report(convs, spans, start, endt):
     print("conversations per day (UTC):", dict(sorted(Counter(fmt_utc(c['turns'][0][0])[:10] for c in convs).items())))
     runaway = [c for c in convs if "runaway" in c]
     if runaway:
-        print("runaway conversations per day (UTC):", dict(sorted(Counter(fmt_utc(c['turns'][0][0])[:10] for c in runaway).items())))
+        print("runaway valuation turns per day (UTC):", dict(sorted(Counter(fmt_utc(c['runaway']['start'])[:10] for c in runaway).items())))
     allt = [t for c in convs for t in c["turns"]]
     print(f"distinct user messages: {len({t[5] for t in allt})}/{len(allt)}   distinct answers: {len({t[6] for t in allt if t[6]})}/{len([t for t in allt if t[6]])}")
     print("\nfirst 20 conversations (turn, start, intent, input, outcome, duration):")
@@ -32,16 +32,16 @@ def report(convs, spans, start, endt):
 
 
 def report_runaway(convs):
-    """Each runaway conversation: its asset count, the model calls before the overflow and how the input tokens grew."""
+    """Each conversation with a runaway valuation turn: its asset count, the model calls before the overflow and how the input tokens grew."""
     runaway = [c for c in convs if "runaway" in c]
     if not runaway:
         return
-    print(f"\nrunaway conversations (context limit {CONTEXT_LIMIT_TOKENS:,} tokens):")
+    print(f"\nconversations with a runaway valuation turn (context limit {CONTEXT_LIMIT_TOKENS:,} tokens):")
     for c in runaway:
-        r, (s, e, *_) = c["runaway"], c["turns"][0]
+        r = c["runaway"]; s, e = r["start"], r["end"]
         toks = r["input_tokens"]
-        print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(s)[5:16]}  assets {r['assets']:>3}  model calls {r['calls']:>2}  tool calls {r['tool_calls']:>3}  "
-              f"input tokens {toks[0]:,} -> {toks[len(toks) // 2]:,} -> {toks[-1]:,}  {c['turns'][0][4]}: specialist {OVERFLOW_ERROR}, Concierge answered  {(e - s) / 1e9:.0f}s")
+        print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(s)[5:16]}  turn {r['turn'] + 1}/{len(c['turns'])}  assets {r['assets']:>3}  model calls {r['calls']:>2}  tool calls {r['tool_calls']:>3}  "
+              f"input tokens {toks[0]:,} -> {toks[len(toks) // 2]:,} -> {toks[-1]:,}  {c['turns'][r['turn']][4]}: specialist {OVERFLOW_ERROR}, Concierge answered  {(e - s) / 1e9:.0f}s")
 
 
 def send(key):
