@@ -105,5 +105,14 @@ class TestRunLog:
         assert runlog.find_overlap("sim", self.A, self.B) is None
         assert runlog.find_overlap("sim-other", self.A, self.B) is not None
 
+    def test_a_reset_environment_has_no_earlier_runs_but_keeps_later_ones(self):
+        w = "window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z"
+        self.write(f"t concierge-sim run_id=r env=sim conversations=1 {w}", f"t concierge-sim run_id=o env=other conversations=1 {w}")
+        runlog.reset_env("sim")
+        assert runlog.find_overlap("sim", self.A, self.B) is None           # sim was deleted and created again
+        assert runlog.find_overlap("other", self.A, self.B) is not None     # another environment is untouched
+        runlog.log_run("concierge-sim", f"run_id=n env=sim conversations=1 {w}")
+        assert runlog.find_overlap("sim", self.A, self.B) is not None       # a run after the reset counts again
+
     def test_no_log_file(self):
         assert runlog.find_overlap("sim", self.A, self.B) is None

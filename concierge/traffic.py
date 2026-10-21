@@ -4,7 +4,6 @@ from zoneinfo import ZoneInfo
 
 from common.timeutil import MIN
 from . import beats
-from .catalog import RUNAWAY_FLOW
 from .conversation import build_conv
 from .customers import make_customers
 from .runtime import LOGS, R, SPANS, reset_providers
@@ -33,22 +32,18 @@ def schedule(start, endt, per_day):
     return sorted(out)
 
 
-def runaway_times(start, endt):
-    """Start times of the runaway conversations: per 24 h block from `start` (a backfill day), the beat's count at random times
-    spread over the block. A shorter window gets a share of the count. The last 15 min are left free, as in schedule()."""
-    out, day = [], 24 * 60 * MIN
+def runaway_picks(times, start, endt):
+    """Indexes into `times` (conversation start times) of the conversations that get a runaway valuation request. Per 24 h block from
+    `start` (a backfill day) the beat's count of conversations is drawn at random, so the runaway turns are spread over the day and fall
+    inside ordinary conversations. A shorter window gets a share of the count."""
+    picks, day = set(), 24 * 60 * MIN
     for lo in range(start, endt, day):
         hi = min(lo + day, endt)
         rng = beats.runaway_per_day(lo)
-        if rng:
-            n = round(R.randint(*rng) * (hi - lo) / day)
-            out += [R.randrange(lo, max(lo + 1, hi - 15 * MIN)) for _ in range(n)]
-    return sorted(out)
-
-
-def plan_times(start, endt, per_day):
-    """(start time, scenario) of every conversation, sorted: the normal arrivals (scenario None) and the runaway ones."""
-    return sorted([(t, None) for t in schedule(start, endt, per_day)] + [(t, RUNAWAY_FLOW) for t in runaway_times(start, endt)], key=lambda x: x[0])
+        inside = [i for i, t in enumerate(times) if lo <= t < hi]
+        if rng and inside:
+            picks |= set(R.sample(inside, min(len(inside), round(R.randint(*rng) * (hi - lo) / day))))
+    return picks
 
 
 def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None):
@@ -59,13 +54,14 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None)
     customers = make_customers(ncust)
     if pool_seed is not None:
         R.seed(seed)
-    times = plan_times(start, endt, per_day)
+    times = schedule(start, endt, per_day)
     convs = []
     while True:
-        for ts, scenario in times:
+        picks = runaway_picks(times, start, endt)
+        for i, ts in enumerate(times):
             c = R.choices(customers, [x["habit"] for x in customers])[0]
-            convs.append(build_conv(c, ts, scenario))
+            convs.append(build_conv(c, ts, i in picks))
         if sum(len(v["turns"]) for v in convs) >= min_turns:
             return convs
-        times = plan_times(start, endt, per_day)  # self-test only: keep going until enough turns
+        times = schedule(start, endt, per_day)  # self-test only: keep going until enough turns
 

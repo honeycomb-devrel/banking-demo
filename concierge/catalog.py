@@ -4,12 +4,14 @@
 PROVIDER, MODEL = "anthropic", "claude-haiku-4-5-20251001"
 BACKEND_VERSION = "0.1.0-demo"
 TOOL_LIMIT_MS, APP_TIMEOUT_MS = 8000, 30000
-# Runaway valuation scenario. The agent's configured context budget is 12,000 tokens. The whole history is recorded on every chat span as
-# gen_ai.input.messages, and Honeycomb rejects an event with a string field over 64 KB, so the history may not pass MAX_ATTR_CHARS
-# (about 15,000 tokens at 4 characters per token). One valuation result is 125-175 tokens, so even the smallest portfolio (100 assets,
-# about 14,000 tokens of results) carries more than the budget: the specialist overflows it after 4-6 batches of 10 tool calls.
-CONTEXT_LIMIT_TOKENS = 12_000
-MAX_ATTR_CHARS = 60_000
+# Runaway valuation scenario. 200,000 tokens is the context window of the model. One single-asset valuation result is 2,200-4,600 tokens
+# (200-420 days of closes), so even the smallest portfolio (100 assets, at least 220,000 tokens of results) is over the window: the specialist
+# overflows it after 44-90 assets, 6-11 model calls of 10 tool calls each. Every call sends the whole history again, so the tokens summed over
+# the conversation are 0.5-1.2 million. The history is recorded on the span only as far as MAX_RECORDED_CHARS: the oldest messages are replaced by
+# a note that says how many were left out (the real Strands instrumentation does the same); the token counts are those of the whole history.
+CONTEXT_LIMIT_TOKENS = 200_000
+MAX_RECORDED_CHARS = 30_000
+MAX_ATTR_CHARS = 60_000  # Honeycomb rejects an event with a string field over 64 KB; the generator stops before it gets there
 OVERFLOW_ERROR = "ContextWindowExceededError"
 RUNAWAY_BATCH = 10  # tool calls the model asks for in one request (after the one call that lists the assets)
 RUNAWAY_FLOW, RUNAWAY_OUTCOME = "valuation", "context_overflow"  # a scenario of its own: not in START_FLOWS or OUTCOMES, so only beats start it
@@ -57,7 +59,12 @@ TOOLS = {
     "apply_transfer": ("transfers-service", "POST", "/v1/transfers", "UPDATE", "account",
                        "UPDATE account SET balance = balance + $1 WHERE id = $2", 60),
 }
-SYSTEM = {"Concierge": "You are the Concierge for Fakeco Securities, a pretend broker used for a demo. Be warm, brief, and clear. "
+SYSTEM = {"PortfolioSpecialist": "You retrieve and summarize a verified customer's holdings and valuations using the provided tools only. Never estimate or "
+                                 "invent a value you have not retrieved. list_assets returns the asset ids of an account; get_asset_valuation values one asset at a time.",
+          "TradesSpecialist": "You list, propose changes to and apply changes to a customer's pending trades using the provided tools only. Never apply a change the customer has not confirmed.",
+          "TransfersSpecialist": "You prepare and submit deposits and withdrawals using the provided tools only. Propose first, and submit only after the customer confirms the amount.",
+          "RebalanceSpecialist": "You guide a customer through a rebalance: ask for risk level, time horizon and any asset class to leave alone, then propose and apply a plan with the provided tools.",
+          "Concierge": "You are the Concierge for Fakeco Securities, a pretend broker used for a demo. Be warm, brief, and clear. "
                        "All data is fake. For portfolio questions, ask the portfolio specialist. For pending trades, ask the trades "
                        "specialist. For adding or withdrawing cash, ask the transfers specialist. To rebalance the portfolio, hand off "
                        "to the rebalance specialist, and send it every chip answer and the confirmation too."}

@@ -244,13 +244,27 @@ def story_sim():
 
 
 class TestRunawayValuation:
-    """Issue #2: one turn whose context grows with every tool call until the model call is over the context limit."""
+    """Issue #2: a turn inside an ordinary conversation whose context grows with every tool call until the model call is over the limit."""
 
     def runs(self, sim):
-        """(conversation, spans of its only trace) for each runaway conversation."""
-        traces = by_trace(sim.spans)
-        by_cid = {next(s["a"]["gen_ai.conversation.id"] for s in ss if s["name"] == "invoke_agent Concierge"): ss for ss in traces.values()}
+        """(conversation, spans of the trace of its runaway turn) for each conversation that has one."""
+        by_cid = {}
+        for ss in by_trace(sim.spans).values():
+            conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
+            if conc["a"]["app.scenario"] == "context_overflow":
+                by_cid[conc["a"]["gen_ai.conversation.id"]] = ss
         return [(c, by_cid[c["id"]]) for c in sim.convs if "runaway" in c]
+
+    def test_runaway_turns_sit_inside_ordinary_conversations_at_different_positions(self, story_sim):
+        runs = [c for c, _ in self.runs(story_sim)]
+        assert len(runs) >= 15
+        for c in runs:
+            r = c["runaway"]
+            assert c["turns"][r["turn"]][4] == catalog.RUNAWAY_OUTCOME and sum(t[4] == catalog.RUNAWAY_OUTCOME for t in c["turns"]) == 1
+            assert (c["turns"][r["turn"]][0], c["turns"][r["turn"]][1]) == (r["start"], r["end"]) and len(c["turns"]) <= 6
+        assert any(len(c["turns"]) > 1 for c in runs)                                  # other requests in the same conversation
+        assert {c["runaway"]["turn"] for c in runs} >= {0, 1}                           # first, and later in the conversation
+        assert any(c["runaway"]["turn"] < len(c["turns"]) - 1 for c in runs)           # the conversation goes on after the recovery
 
     def test_the_beat_gates_the_scenario_and_the_story_has_it(self, story_sim):
         assert any(b.runaway for b in beats.STORY)
@@ -259,10 +273,10 @@ class TestRunawayValuation:
         assert not [c for c in plain.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
         assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}  # the plain-run outcome check stays as it is
 
-    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_05(self):
+    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_20(self):
         day = 24 * 60 * MIN
         t = parse_utc("2026-08-21T04:00Z")
-        while t < parse_utc("2026-10-06T04:00Z"):
+        while t < parse_utc("2026-10-21T04:00Z"):
             assert next((b.runaway for b in beats.STORY if b.start <= t < b.end and b.runaway), None) == (5, 8), t
             t += day
 
@@ -272,7 +286,7 @@ class TestRunawayValuation:
     def test_five_to_eight_runaway_conversations_a_day_spread_over_the_day(self, story_sim):
         per_day = defaultdict(list)
         for c, _ in self.runs(story_sim):
-            per_day[(c["turns"][0][0] - START) // (24 * 60 * MIN)].append((c["turns"][0][0] - START) / (60 * MIN) % 24)
+            per_day[(c["runaway"]["start"] - START) // (24 * 60 * MIN)].append((c["runaway"]["start"] - START) / (60 * MIN) % 24)
         assert sorted(per_day) == [0, 1, 2]
         for hours in per_day.values():
             assert 5 <= len(hours) <= 8
@@ -308,17 +322,18 @@ class TestRunawayValuation:
         for c, ss in self.runs(story_sim):
             erred = {s["name"]: s["a"]["error.type"] for s in ss if s["err"] and "error.type" in s["a"]}
             assert {n for n, t in erred.items() if t == catalog.OVERFLOW_ERROR} == {
-                "invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", f"chat {catalog.MODEL}"}
+                "invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", f"chat {catalog.MODEL}", "execute_event_loop_cycle"}
+            assert sum(s["name"] == "execute_event_loop_cycle" and s["err"] for s in ss) == 1   # only the specialist's last cycle; the Concierge's cycles are fine
             assert [s["name"] for s in ss if s["err"]].count("POST") == 1 and set(erred.values()) == {catalog.OVERFLOW_ERROR, "400"}  # only the provider's HTTP 400 besides
             assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
-            assert c["turns"][0][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
+            assert c["turns"][c["runaway"]["turn"]][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
             # the Concierge, the API and the app do not fail: the Concierge has an answer, made after the ask_ tool ended
             conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
             ask = next(s for s in ss if s["name"] == "execute_tool ask_portfolio_specialist")
             final = max((s for s in ss if s["name"].startswith("chat") and s["a"]["gen_ai.agent.name"] == "Concierge"), key=lambda s: s["start"])
             assert not conc["err"] and final["start"] >= ask["end"] and not final["err"]
             answer = json.loads(conc["a"]["gen_ai.output.messages"])[0]["parts"][0]["content"]
-            assert answer and answer == c["turns"][0][6] and "ContextWindowExceededError" in json.loads(final["a"]["gen_ai.input.messages"])[-1]["parts"][0]["response"]
+            assert answer and answer == c["turns"][c["runaway"]["turn"]][6] and "ContextWindowExceededError" in json.loads(final["a"]["gen_ai.input.messages"])[-1]["parts"][0]["response"]
             root = next(s for s in ss if s["pid"] is None)
             assert not root["err"] and root["a"]["http.response.status_code"] == 200 and not next(s for s in ss if s["name"] == "POST /chat")["err"]
 
@@ -350,23 +365,54 @@ class TestRunawayValuation:
             counts.add(n)
         assert len(counts) > 5
 
-    def test_every_chat_span_records_the_whole_history_and_the_tokens_count_exactly_that(self, story_sim):
-        """Span n+1 holds span n's input, then span n's request (its output), then the results of that request."""
+    def test_chat_spans_count_the_whole_history_and_record_its_newest_part(self, story_sim):
+        """Rebuild the history of call n from the earlier calls' requests and their tool results, then check tokens and what is recorded."""
         strip = lambda m: {k: v for k, v in m.items() if k != "finish_reason"}
+        dump = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+        saw_truncation = False
         for _, ss in self.runs(story_sim):
             chats = self.specialist_chats(ss)
             results = {s["a"]["gen_ai.tool.call.id"]: s["a"]["gen_ai.tool.call.result"] for s in ss if "gen_ai.tool.call.result" in s["a"] and s["a"].get("gen_ai.tool.call.id")}
-            for chat in chats:  # the tokens are the fixed overhead (620) plus the recorded messages at 4 characters per token
-                assert chat["a"]["gen_ai.usage.input_tokens"] == 620 + len(chat["a"]["gen_ai.input.messages"]) // 4
-            assert len(json.loads(chats[0]["a"]["gen_ai.input.messages"])) == 1  # just the prompt
-            for prev, cur in zip(chats, chats[1:]):
-                before, now = json.loads(prev["a"]["gen_ai.input.messages"]), json.loads(cur["a"]["gen_ai.input.messages"])
-                request = strip(json.loads(prev["a"]["gen_ai.output.messages"])[0])
-                assert now[:len(before)] == before and now[len(before)] == request and len(now) == len(before) + 2
-                asked = [p["id"] for p in request["parts"]]
-                answered = now[-1]["parts"]
-                assert [p["id"] for p in answered] == asked and all(p["response"] == results[p["id"]] for p in answered)
-                assert len(now) > len(before) and len(cur["a"]["gen_ai.input.messages"]) > len(prev["a"]["gen_ai.input.messages"])
+            full = json.loads(chats[0]["a"]["gen_ai.input.messages"])   # call 1: just the prompt
+            assert len(full) == 1 and full[0]["role"] == "user"
+            for n, chat in enumerate(chats):
+                if n:
+                    request = strip(json.loads(chats[n - 1]["a"]["gen_ai.output.messages"])[0])
+                    full += [request] + [{"role": "tool", "parts": [{"type": "tool_call_response", "id": p["id"], "response": results[p["id"]]}]} for p in request["parts"]]
+                assert chat["a"]["gen_ai.usage.input_tokens"] == 620 + len(dump(full)) // 4         # the tokens are those of the whole history
+                shown = json.loads(chat["a"]["gen_ai.input.messages"])
+                if shown == full:
+                    continue
+                saw_truncation = True
+                dropped = int(shown[0]["parts"][0]["content"].split("truncated ")[1].split(" ")[0])  # "[instrumentation truncated N earlier messages]"
+                assert shown[0]["role"] == "system" and shown[1:] == full[dropped:]                   # the newest messages, whole
+                assert len(chat["a"]["gen_ai.input.messages"]) <= catalog.MAX_RECORDED_CHARS + 200
+            tokens = [c["a"]["gen_ai.usage.input_tokens"] for c in chats]
+            assert tokens[-1] > catalog.CONTEXT_LIMIT_TOKENS >= tokens[-2] and sum(tokens) > 300_000   # hundreds of thousands of tokens in one conversation
+        assert saw_truncation
+
+    def test_every_agent_run_has_a_system_prompt_input_and_output_and_runs_in_event_loop_cycles(self, sim):
+        by_id = {(s["tid"], s["sid"]): s for s in sim.spans}
+        kids = defaultdict(list)
+        for s in sim.spans:
+            if s["pid"] is not None:
+                kids[(s["tid"], s["pid"])].append(s)
+        for s in sim.spans:
+            op = s["a"].get("gen_ai.operation.name")
+            if s["name"].startswith("invoke_agent"):
+                assert s["a"]["gen_ai.system_instructions"] and s["a"]["gen_ai.input.messages"]
+                assert "gen_ai.output.messages" in s["a"] or s["err"]
+                cycles = kids[(s["tid"], s["sid"])]
+                assert cycles and {c["name"] for c in cycles} == {"execute_event_loop_cycle"}   # an agent's children are its cycles only
+                assert s["a"]["agent.loop.cycles"] == len(cycles)
+                assert s["a"]["agent.loop.tool_calls"] == sum(1 for c in cycles for k in kids[(c["tid"], c["sid"])] if k["name"].startswith("execute_tool"))
+            elif op in ("chat", "execute_tool"):   # chat and tool spans of an agent sit in one of its cycles
+                par = by_id[(s["tid"], s["pid"])]
+                assert par["name"] == "execute_event_loop_cycle" and par["a"]["gen_ai.agent.name"] == s["a"]["gen_ai.agent.name"]
+            elif s["name"] == "execute_event_loop_cycle":
+                inner = kids[(s["tid"], s["sid"])]
+                assert inner[0]["name"].startswith("chat") or any(k["name"].startswith("chat") for k in inner)
+                assert s["end"] >= max(k["end"] for k in inner) and s["end"] - max(k["end"] for k in inner) <= 50 * MS
 
     def test_the_listing_takes_an_account_id_and_every_valuation_passes_it_with_the_asset_id(self, story_sim):
         for c, ss in self.runs(story_sim):

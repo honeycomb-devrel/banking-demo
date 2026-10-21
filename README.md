@@ -65,33 +65,36 @@ passing case and a failing case in `test_validate.py`.
 
 ### Runaway valuation scenario (issue #2)
 
-A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) starts 5-8 conversations per 24 h at random times of the day. Each one
-is a single turn: "what is each of my investments worth?". The Concierge asks `PortfolioSpecialist` about the customer's account
+A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) picks 5-8 of the ordinary conversations of each 24 h at random. In each
+one the customer asks, at a flow boundary (first, later, or last), "what is each of my investments worth?"; before and after it the conversation
+is as usual (up to 6 turns). The valuation turn is the runaway turn. The Concierge asks `PortfolioSpecialist` about the customer's account
 (`ACC-nnnnnnnn`, stable per customer). The specialist only has `list_assets(account_id)` and `get_asset_valuation(account_id, asset_id)`.
 It lists the customer's 100-200 assets (`customers.holdings`), then values them in batches: one model call asks for 10 valuations at once
 (`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model call reads all 10 results and asks for the next 10.
 
-Every `chat` span of the specialist records the whole history in `gen_ai.input.messages`: the prompt, every earlier request and all their
-results. Span n+1 holds span n's input, then span n's request (its `gen_ai.output.messages`), then the results of that request, and
-`gen_ai.usage.input_tokens` is 620 (fixed overhead) plus the length of those messages / 4, so the growth can be read in the trace.
+Shape of every agent run (all flows, as in the Strands-based `bank-demo` app): `invoke_agent` has `gen_ai.system_instructions`,
+`gen_ai.input.messages` and `gen_ai.output.messages` (no output when it fails) and the counts `agent.loop.cycles` and `agent.loop.tool_calls`.
+Its children are `execute_event_loop_cycle` spans. A cycle holds one `chat` call and the `execute_tool` calls that call asked for; the
+last cycle has only the final `chat`. A sub-agent's `invoke_agent` sits under the Concierge's `execute_tool ask_*`. An `invoke_agent` ends
+at most a few ms after its last cycle, so it lives as long as its children (rule R3).
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| Context budget | 12,000 tokens (`CONTEXT_LIMIT_TOKENS`) | `catalog.py` |
-| Why not 200,000 | Honeycomb rejects an event with a string field over 64 KB (about 15,000 tokens). The history is recorded in full, so the budget has to fit in one attribute. `MAX_ATTR_CHARS` (60,000) stops a dry run that would pass it. | |
-| One valuation result | 125-175 tokens (2-6 recent closes, set per customer) | `script.asset_valuation` |
-| Smallest portfolio | 100 assets = about 14,000 tokens of results | so every runaway turn overflows, after 5-6 model calls (3-4 batches of valuations) |
-| Overflow | the model call with input over the budget (12,000-14,800 tokens) gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error and the specialist has no output. | `turn.Turn.runaway` |
+| Context window | 200,000 tokens (`CONTEXT_LIMIT_TOKENS`) | `catalog.py` |
+| One valuation result | 2,200-4,600 tokens (200-420 daily closes with volumes, set per customer) | `script.asset_valuation` |
+| Smallest portfolio | 100 assets = at least 220,000 tokens of results | so every runaway turn overflows, after 44-90 assets (6-11 model calls) |
+| Tokens | input tokens climb from about 650 by 35-45k per batch to 200-250k on the rejected call; summed over the conversation 0.5-1.2 million. Cost about $0.5-1.2 per runaway turn on this model. | |
+| Recorded messages | `gen_ai.input.messages` holds the newest messages up to 30,000 characters; older ones are replaced by a first message `{"role": "system", ... "[instrumentation truncated N earlier messages]"}`, as the Strands instrumentation does. The token counts are those of the whole history. Honeycomb rejects a string field over 64 KB, `MAX_ATTR_CHARS` stops a dry run that gets near it. Each tool result is a message of its own with role `tool`. | `turn.recorded` |
+| Overflow | the model call with input over the window gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, its cycle, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error and the specialist has no output. | `turn.Turn.runaway` |
 | Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
-| Duration | 15-30 s; the app waits (streamed request). R1 caps any span at 10 min. | |
+| Duration | 30-60 s; the app waits (streamed request). R1 caps any span at 10 min. | |
 
 - Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
   Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
-- Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent` and
-  `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`).
-- `--runaway 12-16` starts the scenario in any window, also without `--story` (the story beat only covers 2026-09-22..10-06); the count is per 24 h, so a 6 h window gets a quarter of it. Used for trial runs in free windows.
-- The dry run prints each runaway conversation: asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
-- Sent so far (`runs.log`): 2026-10-15 and 10-17 have older shapes (200,000-token budget, clipped history, no account id); they cannot be deleted.
+- Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent`,
+  `execute_event_loop_cycle` and `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`). No prompt caching is simulated (`cache_read` is 0).
+- `--runaway 12-16` picks that many conversations per 24 h in any window, also without `--story` (the story beat only covers 2026-08-21..10-20). Used for trial runs in free windows.
+- The dry run prints each conversation with a runaway turn (which turn of how many): asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
 
 ## The current goal
 
@@ -170,8 +173,8 @@ Rules for the generator:
 - One `invoke_agent` per agent per turn. A second one is allowed only for a real retry, and it must start after the first one ends.
 - A timeout is the tool's time limit (8000 ms), not the length of the turn. Spans after it start after it.
 
-**3. A runaway history must fit in one span attribute.** Honeycomb rejects an event with a string field over 64 KB. The full history is
-recorded on every `chat` span, so the runaway scenario keeps it under 60,000 characters (see "Runaway valuation scenario").
+**3. A runaway history must fit in one span attribute.** Honeycomb rejects an event with a string field over 64 KB. A runaway turn counts
+200,000 tokens, so the generator records only the newest messages (30,000 characters) and a note of how many it left out (see "Runaway valuation scenario").
 
 ## Future-dated events (finding from issue #1)
 
@@ -237,5 +240,6 @@ cp .env-example .env                           # then fill in the keys; never co
 - Never print or commit an API key.
 - Never put "moov" in telemetry.
 - Backfill windows end at least 1 h before now. Never send into a window that already has data in the same environment.
+- If a Honeycomb environment is deleted and created again, record it before the next send: `python3 -c "from common import runlog; runlog.reset_env('NAME')"`. Runs for that `env=` before the `env-reset` line stop counting as data (the overlap guard ignores them). Honeycomb keeps about 60 days, so a rebuild starts at most 60 days back.
 - Keep `service.version` and `deployment.environment.name` fixed within a dataset, except where a deploy is part of the story.
 - Always run `--dry-run` first and read the plan.

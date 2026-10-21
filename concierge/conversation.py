@@ -6,7 +6,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import CHIPS, FLOWS, OUTCOMES, RUNAWAY_OUTCOME, STEP_INTENT
+from .catalog import CHIPS, FLOWS, OUTCOMES, RUNAWAY_FLOW, RUNAWAY_OUTCOME, STEP_INTENT
 from .customers import app_version
 from .evals import emit_evals
 from .runtime import INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
@@ -14,8 +14,8 @@ from .script import plan_for
 from .turn import Turn, msg_asst, msg_user
 
 
-def build_conv(c, t_start, scenario=None):
-    """scenario: RUNAWAY_FLOW makes a conversation of one valuation request that ends in the context overflow."""
+def build_conv(c, t_start, runaway=False):
+    """runaway: the customer also asks for a valuation of every asset at one point of the conversation, which ends in the context overflow."""
     day = fmt_utc(t_start)[:10]
     dev = c["device"]
     ver = app_version(c, day)
@@ -42,19 +42,23 @@ def build_conv(c, t_start, scenario=None):
     weights = beats.flow_weights(t, c["pref"])
     if not c["trades"]:
         weights["trades"] *= .3
-    steps = list(FLOWS[scenario]) if scenario else []
-    while not scenario and len(steps) < n:
+    steps, bounds = [], [0]  # bounds: the step indexes where a flow starts
+    while len(steps) < n:
         f = R.choices(list(weights), list(weights.values()))[0]
         fl = FLOWS[f] if (f != "trades" or c["trades"]) else FLOWS[f][:1]
         steps += fl
+        bounds.append(len(steps))
         if f == "transfer_direct":
             conv["tdir"] = None
     steps = steps[:n]
+    if runaway:  # between two flows, or at the end; a conversation never has more than 6 turns
+        steps.insert(R.choice([b for b in bounds if b <= len(steps)]), RUNAWAY_FLOW)
+        steps = steps[:6] if RUNAWAY_FLOW in steps[:6] else steps[:5] + [RUNAWAY_FLOW]
     i = 0
     while i < len(steps):
         step = steps[i]
         plan = plan_for(step, c, conv, day)
-        if scenario:
+        if step == RUNAWAY_FLOW:
             o = RUNAWAY_OUTCOME
         else:
             w = beats.outcome_weights(t, ver, OUTCOMES)
@@ -64,6 +68,8 @@ def build_conv(c, t_start, scenario=None):
                 o = "tool_timeout_failed" if R.random() < .4 else "tool_timeout_recovered"
             if o.startswith("tool_timeout") and not plan["tool"]:
                 o = "ok"  # a timeout needs a tool call
+            if runaway and "runaway" not in conv and o == "abandoned":
+                o = "ok"  # the user stays until the runaway turn
         turn = Turn({}, conv, plan, o, t).run(tr, lg, cli_attrs)
         if o != "abandoned":
             emit_evals(turn)
@@ -78,11 +84,13 @@ def build_conv(c, t_start, scenario=None):
             log(lg, ft, "", SeverityNumber.UNSPECIFIED, {"event.name": "gen_ai.evaluation.result", **scr, "gen_ai.conversation.id": conv["id"],
                 "gen_ai.evaluation.name": "user_feedback", "gen_ai.evaluation.score.label": "down" if down else "up",
                 "gen_ai.evaluation.score.value": 0 if down else 1, "app.feedback.tapped_at_unix_nano": ft}, turn.client)
-        if scenario:
-            conv["runaway"] = turn.info
-            break  # the user gives up after the error
+        if step == RUNAWAY_FLOW:
+            conv["runaway"] = {**turn.info, "turn": len(conv["turns"]) - 1, "start": t, "end": turn.client_end}
         if o == "abandoned" or (turn.error and R.random() < .5):
-            break  # the user leaves
+            if not (runaway and "runaway" not in conv):  # a conversation with a runaway turn stays until it has happened
+                break  # the user leaves
+        if len(conv["turns"]) >= 6:
+            break  # a conversation has at most 6 turns, also when the user keeps retrying after errors
         if not turn.error:
             i += 1  # after an error the user retries the same step
         t = turn.client_end + ms(min(90, max(5, ln(18, .7))) * 1000)

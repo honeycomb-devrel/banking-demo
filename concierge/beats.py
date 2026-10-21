@@ -30,7 +30,7 @@ def B(name, start, end, **kw): return Beat(name, parse_utc(start), parse_utc(end
 ACTIVE = []  # the beats in force for this run; the CLI fills it from --story
 
 STORY = [
-    # 2026-08-21 .. 2026-09-22: every scenario once or twice, on weekdays, with the runaway valuations all month. Every customer is on 0.0.9-demo.
+    # 2026-08-21 .. 2026-09-22: every scenario once or twice, on weekdays, with the runaway valuations on every day up to 10-20. Every customer is on 0.0.9-demo.
     B("provider rate-limit afternoon", "2026-08-26T17:00Z", "2026-08-26T21:00Z",
       outcomes={"provider_429_retry": 10}, chat_slow=1.8),
     B("trades-service slow", "2026-08-28T18:00Z", "2026-08-28T20:30Z",
@@ -45,7 +45,7 @@ STORY = [
     B("prompt change lowers answer quality", "2026-09-16T14:00Z", "2026-09-19T13:00Z", hallucination=.4),
     B("rate cut: busy rebalance morning", "2026-09-17T13:30Z", "2026-09-17T16:30Z",
       volume=1.8, flows={"portfolio": 1.8, "rebalance": 3}),
-    B("runaway valuation tool calls (August)", "2026-08-21T04:00Z", "2026-09-22T04:00Z", runaway=(5, 8)),
+    B("runaway valuation tool calls", "2026-08-21T04:00Z", "2026-10-21T04:00Z", runaway=(5, 8)),  # every day from 08-21 to 10-20
     # 2026-09-22 .. 2026-10-06
     B("provider rate-limit afternoon", "2026-09-24T18:00Z", "2026-09-24T22:00Z",
       outcomes={"provider_429_retry": 10}, chat_slow=1.8),
@@ -59,7 +59,21 @@ STORY = [
     B("trades-service slow", "2026-10-05T18:00Z", "2026-10-05T20:30Z",
       tool_timeout={"list_pending_trades": .25, "propose_trade_change": .25, "apply_trade_change": .25},
       tool_slow={"list_pending_trades": 40, "propose_trade_change": 60, "apply_trade_change": 40}),
-    B("runaway valuation tool calls", "2026-09-22T04:00Z", "2026-10-06T04:00Z", runaway=(5, 8)),
+    # 2026-10-13 .. 2026-10-20: one week with every story (the week the demo sends last)
+    B("provider rate-limit afternoon", "2026-10-13T18:00Z", "2026-10-13T22:00Z",
+      outcomes={"provider_429_retry": 10}, chat_slow=1.8),
+    B("rate cut: busy rebalance morning", "2026-10-14T13:30Z", "2026-10-14T16:30Z",
+      volume=1.8, flows={"portfolio": 1.8, "rebalance": 3}),
+    B("portfolio-service timeouts", "2026-10-15T15:00Z", "2026-10-15T22:00Z",
+      tool_timeout={"get_portfolio_breakdown": .55}, tool_slow={"get_portfolio_breakdown": 12}),
+    B("trades-service slow", "2026-10-16T18:00Z", "2026-10-16T20:30Z",
+      tool_timeout={"list_pending_trades": .25, "propose_trade_change": .25, "apply_trade_change": .25},
+      tool_slow={"list_pending_trades": 40, "propose_trade_change": 60, "apply_trade_change": 40}),
+    B("app 0.2.0 hangs on send", "2026-10-16T00:00Z", "2026-10-19T04:00Z",
+      outcomes={"abandoned": 10}, version="0.2.0-demo"),
+    B("prompt change lowers answer quality", "2026-10-17T14:00Z", "2026-10-19T13:00Z", hallucination=.4),
+    B("market sell-off at the open", "2026-10-19T13:30Z", "2026-10-19T16:30Z",
+      volume=2.4, flows={"portfolio": 2.5, "rebalance": 3, "trades": 1.5}),
 ]
 
 
