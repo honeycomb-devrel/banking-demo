@@ -100,7 +100,7 @@ Use the `honeycomb-mcp` tools on the new environment.
 - One turn whose context and cost grow with every tool call until the context window is exceeded and the agent fails with `ContextWindowExceededError` (10 tool calls per model call); the Concierge recovers and answers. 5-8 a day with `--story`. Details in `README.md`.
 - Done when: `python3 -m pytest` is green, a story dry run lists the runaway conversations with asset count, growing input tokens and the error,
   and (with the user's go-ahead) a real send shows `io.honeycomb.gen_ai.cost.estimated_total_cost` far above a normal `chat` call and
-  `gen_ai.usage.input_tokens` above 1,503. Status: done. Four 6 h trial runs (2026-10-08, 10-09, 10-12, 10-14) and one full day (2026-10-15T04:00Z..10-16T04:00Z, `--runaway 5-8`, 7 runaway conversations; 14,717 events in Honeycomb against 14,518 estimated) are in `runs.log`.
+  `gen_ai.usage.input_tokens` above 1,503. Status: done. Four 6 h trial runs (2026-10-08, 10-09, 10-12, 10-14) and one full day (2026-10-15T04:00Z..10-16T04:00Z, `--runaway 5-8`, 7 runaway conversations; 14,717 events in Honeycomb against 14,518 estimated) are in `runs.log`. The 10-15 day has the old shape (one tool call per model call, error at the client); the day 2026-10-17T04:00Z..10-18T04:00Z (`--runaway 5-8`, 8 runaway conversations) was sent with the 10-tool batches and the Concierge recovery.
 
 ## Later / open questions
 
