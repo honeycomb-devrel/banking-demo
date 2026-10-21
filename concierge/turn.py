@@ -4,7 +4,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MAX_ATTR_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
 
@@ -26,17 +26,6 @@ def msg_resps(rs): return {"role": "user", "parts": [{"type": "tool_call_respons
 def out_of(m, reason): return [{**m, "finish_reason": reason}]
 
 
-def clip(msgs, chars, cap=32_000):
-    """Messages as recorded on a span. A runaway history is megabytes, so past `cap` characters keep the first message and the newest
-    ones, with a note of what was left out. chars[i] is the serialized length of msgs[i]."""
-    i, used = len(msgs), chars[0]
-    while i > 1 and used + chars[i - 1] <= cap:
-        i -= 1; used += chars[i]
-    if i <= 1:
-        return msgs
-    return [msgs[0], msg_user(f"[{i - 1} earlier messages ({sum(chars[1:i])} characters) are not recorded on this span]")] + msgs[i:]
-
-
 class Turn:
     def __init__(self, cx, conv, plan, outcome, t0):
         self.cx, self.conv, self.plan, self.outcome, self.t0 = cx, conv, plan, outcome, t0
@@ -46,13 +35,13 @@ class Turn:
                      "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME else "normal"}
         self.chats = 0
 
-    def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False, in_tok=None, fail=None):
+    def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False, fail=None):
         """One model call. rl: first attempt gets HTTP 429 and is retried. stall: provider hangs until the caller gives up.
-        in_tok: input tokens when msgs_in is only the part of the history that is recorded. fail: (message, type) of an HTTP 400 answer."""
+        fail: (message, type) of an HTTP 400 answer."""
         tr = tracer(svc)
         slow *= beats.chat_slow(self.t0)
         out_tok = tok(jd(out))
-        in_tok = in_tok or overhead + tok(jd(msgs_in))
+        in_tok = overhead + tok(jd(msgs_in))  # the recorded messages are exactly what is counted
         a = {**self.base, "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent, "gen_ai.request.model": MODEL,
              "gen_ai.response.model": MODEL, "gen_ai.request.stream": True, "gen_ai.input.messages": jd(msgs_in)}
         sp = start(tr, f"chat {MODEL}", CLIENT, parent, s, a)
@@ -208,28 +197,29 @@ class Turn:
 
     def runaway(self, sname, aname, spec, t, over):
         """The specialist lists the customer's assets, then values them in batches: one model call asks for RUNAWAY_BATCH valuations at
-        once, the tools run side by side, and the next model call reads all the results and asks for the next batch. Every result stays in
-        the context and every model call sends all of it again, so input tokens climb until a call is over CONTEXT_LIMIT_TOKENS and the
-        provider rejects it. Returns (end, (message, type)); the error travels up like a tool timeout does."""
+        once, the tools run side by side, and the next model call reads all the results and asks for the next batch. Every chat call
+        records and counts the whole history so far (prompt, every earlier request and its results), so input tokens climb until a call
+        is over CONTEXT_LIMIT_TOKENS and the provider rejects it. Returns (end, (message, type)); the error travels up like a tool timeout."""
         p = self.plan
-        first = msg_user(p["question"])
-        msgs, chars, ctx = [first], [len(jd(first))], tok(jd(first))  # ctx: tokens of the messages so far, without the fixed overhead
-        day = fmt_utc(self.t0)[:10]
-        valuations = [("get_asset_valuation", {"symbol": h["symbol"]}, asset_valuation(h, day, p["history_days"]), {"asset.symbol": h["symbol"]})
-                      for h in p["holdings"]]
-        batches = [[("list_assets", {}, p["result"], p["srv"])]] + [valuations[i:i + RUNAWAY_BATCH] for i in range(0, len(valuations), RUNAWAY_BATCH)]
+        acct, day = p["account_id"], fmt_utc(self.t0)[:10]
+        msgs = [msg_user(p["question"])]
+        valuations = [("get_asset_valuation", {"account_id": acct, "asset_id": h["asset_id"]}, asset_valuation(acct, h, day, p["closes"]),
+                       {"asset.id": h["asset_id"], "asset.symbol": h["symbol"], "account.id": acct}) for h in p["holdings"]]
+        batches = [[("list_assets", {"account_id": acct}, p["result"], p["srv"])]] + [valuations[i:i + RUNAWAY_BATCH] for i in range(0, len(valuations), RUNAWAY_BATCH)]
         self.info = {"assets": len(p["holdings"]), "calls": 0, "tool_calls": 0, "input_tokens": []}
         for batch in batches + [None]:  # None: the final answer, if the context ever survived every asset
-            in_tok = over + ctx
+            in_tok = over + tok(jd(msgs))
             fail = (f"prompt is too long: {in_tok} tokens > {CONTEXT_LIMIT_TOKENS} maximum", OVERFLOW_ERROR) if in_tok > CONTEXT_LIMIT_TOKENS else None
+            if len(jd(msgs)) > MAX_ATTR_CHARS:
+                raise ValueError(f"runaway history of {len(jd(msgs))} characters does not fit in a span attribute (limit {MAX_ATTR_CHARS})")
             if batch:
                 ids = [toolu() for _ in batch]
                 call = msg_calls([(i, name, args) for i, (name, args, _, _) in zip(ids, batch)])
                 reply, reason = out_of(call, "tool_use"), "tool_use"
             else:
                 reply, reason = out_of(msg_asst(p["spec_answer"]), "end_turn"), "end_turn"
-            # model calls get slower with the size of the prompt: about 1 s per 80k tokens on top of the usual latency
-            t = self.chat(sname, aname, spec, t, clip(msgs, chars), reply, reason, over, slow=1 + in_tok / 80_000, in_tok=in_tok, fail=fail)
+            # model calls get slower with the size of the prompt: about 1 s per 10k tokens on top of the usual latency
+            t = self.chat(sname, aname, spec, t, msgs, reply, reason, over, slow=1 + in_tok / 10_000, fail=fail)
             self.info["calls"] += 1; self.info["input_tokens"].append(in_tok)
             if fail or not batch:
                 return t, fail
@@ -238,9 +228,7 @@ class Turn:
                     for i, (name, args, result, srv) in zip(ids, batch)]
             t = max(ends)
             self.info["tool_calls"] += len(batch)
-            for m in (call, msg_resps([(i, b[2]) for i, b in zip(ids, batch)])):
-                msgs.append(m); chars.append(len(jd(m)))
-            ctx += tok(jd(call)) + sum(tok(b[2]) for b in batch)
+            msgs += [call, msg_resps([(i, b[2]) for i, b in zip(ids, batch)])]
 
     def tool(self, sname, aname, spec, s, call_id, timeout, p=None):
         """execute_tool in the specialist -> CLIENT call -> tool backend SERVER span -> DB span. Returns (end, error).

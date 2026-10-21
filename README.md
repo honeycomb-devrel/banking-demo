@@ -66,29 +66,32 @@ passing case and a failing case in `test_validate.py`.
 ### Runaway valuation scenario (issue #2)
 
 A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) starts 5-8 conversations per 24 h at random times of the day. Each one
-is a single turn: "what is each of my investments worth?". The Concierge asks `PortfolioSpecialist`, which only has `list_assets` and
-`get_asset_valuation` (one asset per call). The specialist lists the customer's 100-200 assets (`customers.holdings`), then values them in
-batches: one model call asks for 10 valuations at once (`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model
-call reads all 10 results and asks for the next 10. Every result stays in the context and every `chat` call sends it all again, so
-`gen_ai.usage.input_tokens` climbs from about 650 by about 35,000 per batch.
+is a single turn: "what is each of my investments worth?". The Concierge asks `PortfolioSpecialist` about the customer's account
+(`ACC-nnnnnnnn`, stable per customer). The specialist only has `list_assets(account_id)` and `get_asset_valuation(account_id, asset_id)`.
+It lists the customer's 100-200 assets (`customers.holdings`), then values them in batches: one model call asks for 10 valuations at once
+(`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model call reads all 10 results and asks for the next 10.
+
+Every `chat` span of the specialist records the whole history in `gen_ai.input.messages`: the prompt, every earlier request and all their
+results. Span n+1 holds span n's input, then span n's request (its `gen_ai.output.messages`), then the results of that request, and
+`gen_ai.usage.input_tokens` is 620 (fixed overhead) plus the length of those messages / 4, so the growth can be read in the trace.
 
 | Setting | Value | Where |
 | --- | --- | --- |
-| Context window | 200,000 tokens (`CONTEXT_LIMIT_TOKENS`) | `catalog.py` |
-| One valuation result | 2,700-5,500 tokens (252-520 days of closes, set per customer) | `script.asset_valuation` |
-| Smallest portfolio | 100 assets = at least 269,000 tokens of results | so every runaway turn overflows, after 6-9 model calls (40-70 assets) |
-| Overflow | the model call with input over the limit (200,000-245,000 tokens) gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error and the specialist has no output. | `turn.Turn.runaway` |
+| Context budget | 12,000 tokens (`CONTEXT_LIMIT_TOKENS`) | `catalog.py` |
+| Why not 200,000 | Honeycomb rejects an event with a string field over 64 KB (about 15,000 tokens). The history is recorded in full, so the budget has to fit in one attribute. `MAX_ATTR_CHARS` (60,000) stops a dry run that would pass it. | |
+| One valuation result | 125-175 tokens (2-6 recent closes, set per customer) | `script.asset_valuation` |
+| Smallest portfolio | 100 assets = about 14,000 tokens of results | so every runaway turn overflows, after 5-6 model calls (3-4 batches of valuations) |
+| Overflow | the model call with input over the budget (12,000-14,800 tokens) gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error and the specialist has no output. | `turn.Turn.runaway` |
 | Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
-| Duration | 20-80 s, so the 30 s app timeout would not hold; the app waits for it (streamed request). R1 caps any span at 10 min. | |
+| Duration | 15-30 s; the app waits (streamed request). R1 caps any span at 10 min. | |
 
 - Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
   Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent` and
   `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`).
-- `gen_ai.input.messages` on these `chat` spans keeps the first message and the newest ones within 32,000 characters and says how many
-  messages it left out. The token counts are those of the whole history.
 - `--runaway 12-16` starts the scenario in any window, also without `--story` (the story beat only covers 2026-09-22..10-06); the count is per 24 h, so a 6 h window gets a quarter of it. Used for trial runs in free windows.
 - The dry run prints each runaway conversation: asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
+- Sent so far (`runs.log`): 2026-10-15 and 10-17 have older shapes (200,000-token budget, clipped history, no account id); they cannot be deleted.
 
 ## The current goal
 
@@ -167,8 +170,8 @@ Rules for the generator:
 - One `invoke_agent` per agent per turn. A second one is allowed only for a real retry, and it must start after the first one ends.
 - A timeout is the tool's time limit (8000 ms), not the length of the turn. Spans after it start after it.
 
-**3. A runaway history does not fit in a span attribute.** A full history of 60 tool results is about 800 kB, repeated on every call.
-The generator clips `gen_ai.input.messages` (see "Runaway valuation scenario"); the token counts are not clipped.
+**3. A runaway history must fit in one span attribute.** Honeycomb rejects an event with a string field over 64 KB. The full history is
+recorded on every `chat` span, so the runaway scenario keeps it under 60,000 characters (see "Runaway valuation scenario").
 
 ## Future-dated events (finding from issue #1)
 

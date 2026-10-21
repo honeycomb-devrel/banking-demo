@@ -328,7 +328,7 @@ class TestRunawayValuation:
                 if s["a"].get("gen_ai.operation.name") == "chat":
                     for key in ("gen_ai.response.model", "gen_ai.provider.name", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"):
                         assert s["a"].get(key) is not None, (s["name"], key)
-                    assert len(s["a"]["gen_ai.input.messages"]) < 40_000  # the history is clipped on the span, not in the token count
+                    assert len(s["a"]["gen_ai.input.messages"].encode()) <= catalog.MAX_ATTR_CHARS  # Honeycomb rejects a string field over 64 KB
                 else:
                     assert not any(k.startswith("io.honeycomb.gen_ai.cost") for k in s["a"])
 
@@ -336,15 +336,51 @@ class TestRunawayValuation:
         counts = set()
         for c, ss in self.runs(story_sim):
             listing = next(s for s in ss if s["a"].get("gen_ai.tool.name") == "list_assets")
-            n = len(json.loads(listing["a"]["gen_ai.tool.call.result"]))
+            n = len(json.loads(listing["a"]["gen_ai.tool.call.result"])["assets"])
             assert n == c["runaway"]["assets"] and 100 <= n <= 200
-            valued = [s["a"]["gen_ai.tool.call.arguments"] for s in ss if s["a"].get("gen_ai.tool.name") == "get_asset_valuation"]
+            valued = [json.loads(s["a"]["gen_ai.tool.call.arguments"])["asset_id"] for s in ss if s["a"].get("gen_ai.tool.name") == "get_asset_valuation"]
             assert len(valued) == len(set(valued)) == c["runaway"]["tool_calls"] - 1  # one tool call is the listing
             counts.add(n)
         assert len(counts) > 5
 
+    def test_every_chat_span_records_the_whole_history_and_the_tokens_count_exactly_that(self, story_sim):
+        """Span n+1 holds span n's input, then span n's request (its output), then the results of that request."""
+        strip = lambda m: {k: v for k, v in m.items() if k != "finish_reason"}
+        for _, ss in self.runs(story_sim):
+            chats = self.specialist_chats(ss)
+            results = {s["a"]["gen_ai.tool.call.id"]: s["a"]["gen_ai.tool.call.result"] for s in ss if "gen_ai.tool.call.result" in s["a"] and s["a"].get("gen_ai.tool.call.id")}
+            for chat in chats:  # the tokens are the fixed overhead (620) plus the recorded messages at 4 characters per token
+                assert chat["a"]["gen_ai.usage.input_tokens"] == 620 + len(chat["a"]["gen_ai.input.messages"]) // 4
+            assert len(json.loads(chats[0]["a"]["gen_ai.input.messages"])) == 1  # just the prompt
+            for prev, cur in zip(chats, chats[1:]):
+                before, now = json.loads(prev["a"]["gen_ai.input.messages"]), json.loads(cur["a"]["gen_ai.input.messages"])
+                request = strip(json.loads(prev["a"]["gen_ai.output.messages"])[0])
+                assert now[:len(before)] == before and now[len(before)] == request and len(now) == len(before) + 2
+                asked = [p["id"] for p in request["parts"]]
+                answered = now[-1]["parts"]
+                assert [p["id"] for p in answered] == asked and all(p["response"] == results[p["id"]] for p in answered)
+                assert len(now) > len(before) and len(cur["a"]["gen_ai.input.messages"]) > len(prev["a"]["gen_ai.input.messages"])
+
+    def test_the_listing_takes_an_account_id_and_every_valuation_passes_it_with_the_asset_id(self, story_sim):
+        for c, ss in self.runs(story_sim):
+            tools = sorted((s for s in ss if s["a"].get("gen_ai.tool.name") in ("list_assets", "get_asset_valuation")), key=lambda s: s["start"])
+            acct = json.loads(tools[0]["a"]["gen_ai.tool.call.arguments"])["account_id"]
+            assert tools[0]["a"]["gen_ai.tool.name"] == "list_assets" and acct.startswith("ACC-")
+            ask = next(s for s in ss if s["a"].get("gen_ai.tool.name") == "ask_portfolio_specialist")
+            assert acct in json.loads(ask["a"]["gen_ai.tool.call.arguments"])["question"]  # the specialist got the account from the Concierge
+            assets = {a["asset_id"] for a in json.loads(tools[0]["a"]["gen_ai.tool.call.result"])["assets"]}
+            for s in tools[1:]:
+                args = json.loads(s["a"]["gen_ai.tool.call.arguments"])
+                assert set(args) == {"account_id", "asset_id"} and args["account_id"] == acct and args["asset_id"] in assets
+                assert json.loads(s["a"]["gen_ai.tool.call.result"])["account_id"] == acct
+        assert len({json.loads(next(s for s in ss if s["a"].get("gen_ai.tool.name") == "list_assets")["a"]["gen_ai.tool.call.arguments"])["account_id"]
+                    for _, ss in self.runs(story_sim)}) > 5  # one account per customer
+
+    def test_no_string_attribute_is_over_the_honeycomb_field_limit(self, story_sim):
+        assert max(len(v.encode()) for s in story_sim.spans for v in s["a"].values() if isinstance(v, str)) <= catalog.MAX_ATTR_CHARS
+
     def test_ordinary_turns_stay_far_below_the_limit(self, sim):
-        assert max(s["a"]["gen_ai.usage.input_tokens"] for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"]) < catalog.CONTEXT_LIMIT_TOKENS / 20
+        assert max(s["a"]["gen_ai.usage.input_tokens"] for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"]) < catalog.CONTEXT_LIMIT_TOKENS / 4
 
 
 class TestCustomers:

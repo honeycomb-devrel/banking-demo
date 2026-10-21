@@ -1,5 +1,5 @@
 """Customers with stable devices, portfolios and habits, and how they change from day to day."""
-import datetime as dt, random, uuid
+import datetime as dt, hashlib, random, uuid
 
 from .catalog import CARRIERS, DEVICES, FIRST, LAST, RELEASES, START_FLOWS, SYMBOLS
 from .runtime import R, ln
@@ -51,6 +51,9 @@ ASSET_KINDS = {"Stocks": ("EQ", ["Holdings", "Systems", "Industries", "Labs", "E
                "Cash": ("MM", ["Money Market", "Cash Reserve"], (1, 1), (200, 5000))}
 
 
+def account_id(c): return f"ACC-{random.Random(c['id'] + ':account').randrange(10**8):08d}"  # stable per customer, does not touch R
+
+
 def holdings(c, day):
     """The customer's 100-200 positions on `day`: the same symbols and order every day, prices and quantities drift, a few
     positions open or close (the count moves by up to 4 and stays in 100-200)."""
@@ -65,7 +68,7 @@ def holdings(c, day):
         if sym in used or "MOOV" in sym:
             continue
         used.add(sym)
-        out.append({"symbol": sym, "name": f"{base.choice(ASSET_WORDS)} {base.choice(kinds)}", "asset_class": cls,
+        out.append({"asset_id": "ast_" + hashlib.md5(f"{c['id']}:{sym}".encode()).hexdigest()[:8], "symbol": sym, "name": f"{base.choice(ASSET_WORDS)} {base.choice(kinds)}", "asset_class": cls,
                     "quantity": base.randint(qlo, qhi), "price": base.uniform(plo, phi)})
     drift = random.Random(f"{c['id']}:{day}:holdings")
     n = min(200, max(100, size + drift.randint(-4, 4)))

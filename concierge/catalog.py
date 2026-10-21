@@ -4,10 +4,12 @@
 PROVIDER, MODEL = "anthropic", "claude-haiku-4-5-20251001"
 BACKEND_VERSION = "0.1.0-demo"
 TOOL_LIMIT_MS, APP_TIMEOUT_MS = 8000, 30000
-# Runaway valuation scenario. 200,000 tokens is the context window of the model. A single-asset valuation result is 2,700-5,500 tokens
-# (252-520 days of price history, depending on the account), so even the smallest portfolio (100 assets, at least 269,000 tokens of results)
-# carries more than the window: the specialist overflows it after 40-70 assets (4-8 batches of 10 tool calls), whatever the asset count.
-CONTEXT_LIMIT_TOKENS = 200_000
+# Runaway valuation scenario. The agent's configured context budget is 12,000 tokens. The whole history is recorded on every chat span as
+# gen_ai.input.messages, and Honeycomb rejects an event with a string field over 64 KB, so the history may not pass MAX_ATTR_CHARS
+# (about 15,000 tokens at 4 characters per token). One valuation result is 125-175 tokens, so even the smallest portfolio (100 assets,
+# about 14,000 tokens of results) carries more than the budget: the specialist overflows it after 4-6 batches of 10 tool calls.
+CONTEXT_LIMIT_TOKENS = 12_000
+MAX_ATTR_CHARS = 60_000
 OVERFLOW_ERROR = "ContextWindowExceededError"
 RUNAWAY_BATCH = 10  # tool calls the model asks for in one request (after the one call that lists the assets)
 RUNAWAY_FLOW, RUNAWAY_OUTCOME = "valuation", "context_overflow"  # a scenario of its own: not in START_FLOWS or OUTCOMES, so only beats start it
@@ -36,10 +38,10 @@ AGENTS = {"portfolio": ("PortfolioSpecialist", "portfolio-specialist", "ask_port
 TOOLS = {
     "get_portfolio_breakdown": ("portfolio-service", "GET", "/v1/portfolio/breakdown", "SELECT", "holdings",
                                 "SELECT asset_class, SUM(quantity * price)::float8 AS value FROM holdings GROUP BY asset_class ORDER BY value DESC", 40),
-    "list_assets": ("portfolio-service", "GET", "/v1/assets", "SELECT", "holdings",
-                    "SELECT symbol, name, asset_class, quantity FROM holdings ORDER BY symbol", 90),
-    "get_asset_valuation": ("portfolio-service", "GET", "/v1/assets/{symbol}/valuation", "SELECT", "price_history",
-                            "SELECT trade_date, close FROM price_history WHERE symbol = $1 ORDER BY trade_date DESC LIMIT 252", 110),
+    "list_assets": ("portfolio-service", "GET", "/v1/accounts/{account_id}/assets", "SELECT", "holdings",
+                    "SELECT id, symbol, name FROM holdings WHERE account_id = $1 ORDER BY symbol", 90),
+    "get_asset_valuation": ("portfolio-service", "GET", "/v1/accounts/{account_id}/assets/{asset_id}/valuation", "SELECT", "price_history",
+                            "SELECT trade_date, close FROM price_history WHERE account_id = $1 AND asset_id = $2 ORDER BY trade_date DESC LIMIT 10", 110),
     "propose_rebalance": ("portfolio-service", "POST", "/v1/rebalance/proposals", "SELECT", "holdings",
                           "SELECT asset_class, symbol, quantity, price FROM holdings", 300),
     "apply_rebalance": ("portfolio-service", "POST", "/v1/rebalance/proposals/{id}/apply", "UPDATE", "holdings",
