@@ -322,7 +322,8 @@ class TestRunawayValuation:
         for c, ss in self.runs(story_sim):
             erred = {s["name"]: s["a"]["error.type"] for s in ss if s["err"] and "error.type" in s["a"]}
             assert {n for n, t in erred.items() if t == catalog.OVERFLOW_ERROR} == {
-                "invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", f"chat {catalog.MODEL}"}
+                "invoke_agent PortfolioSpecialist", "execute_tool ask_portfolio_specialist", f"chat {catalog.MODEL}", "execute_event_loop_cycle"}
+            assert sum(s["name"] == "execute_event_loop_cycle" and s["err"] for s in ss) == 1   # only the specialist's last cycle; the Concierge's cycles are fine
             assert [s["name"] for s in ss if s["err"]].count("POST") == 1 and set(erred.values()) == {catalog.OVERFLOW_ERROR, "400"}  # only the provider's HTTP 400 besides
             assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
             assert c["turns"][c["runaway"]["turn"]][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
@@ -364,23 +365,54 @@ class TestRunawayValuation:
             counts.add(n)
         assert len(counts) > 5
 
-    def test_every_chat_span_records_the_whole_history_and_the_tokens_count_exactly_that(self, story_sim):
-        """Span n+1 holds span n's input, then span n's request (its output), then the results of that request."""
+    def test_chat_spans_count_the_whole_history_and_record_its_newest_part(self, story_sim):
+        """Rebuild the history of call n from the earlier calls' requests and their tool results, then check tokens and what is recorded."""
         strip = lambda m: {k: v for k, v in m.items() if k != "finish_reason"}
+        dump = lambda x: json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+        saw_truncation = False
         for _, ss in self.runs(story_sim):
             chats = self.specialist_chats(ss)
             results = {s["a"]["gen_ai.tool.call.id"]: s["a"]["gen_ai.tool.call.result"] for s in ss if "gen_ai.tool.call.result" in s["a"] and s["a"].get("gen_ai.tool.call.id")}
-            for chat in chats:  # the tokens are the fixed overhead (620) plus the recorded messages at 4 characters per token
-                assert chat["a"]["gen_ai.usage.input_tokens"] == 620 + len(chat["a"]["gen_ai.input.messages"]) // 4
-            assert len(json.loads(chats[0]["a"]["gen_ai.input.messages"])) == 1  # just the prompt
-            for prev, cur in zip(chats, chats[1:]):
-                before, now = json.loads(prev["a"]["gen_ai.input.messages"]), json.loads(cur["a"]["gen_ai.input.messages"])
-                request = strip(json.loads(prev["a"]["gen_ai.output.messages"])[0])
-                assert now[:len(before)] == before and now[len(before)] == request and len(now) == len(before) + 2
-                asked = [p["id"] for p in request["parts"]]
-                answered = now[-1]["parts"]
-                assert [p["id"] for p in answered] == asked and all(p["response"] == results[p["id"]] for p in answered)
-                assert len(now) > len(before) and len(cur["a"]["gen_ai.input.messages"]) > len(prev["a"]["gen_ai.input.messages"])
+            full = json.loads(chats[0]["a"]["gen_ai.input.messages"])   # call 1: just the prompt
+            assert len(full) == 1 and full[0]["role"] == "user"
+            for n, chat in enumerate(chats):
+                if n:
+                    request = strip(json.loads(chats[n - 1]["a"]["gen_ai.output.messages"])[0])
+                    full += [request] + [{"role": "tool", "parts": [{"type": "tool_call_response", "id": p["id"], "response": results[p["id"]]}]} for p in request["parts"]]
+                assert chat["a"]["gen_ai.usage.input_tokens"] == 620 + len(dump(full)) // 4         # the tokens are those of the whole history
+                shown = json.loads(chat["a"]["gen_ai.input.messages"])
+                if shown == full:
+                    continue
+                saw_truncation = True
+                dropped = int(shown[0]["parts"][0]["content"].split("truncated ")[1].split(" ")[0])  # "[instrumentation truncated N earlier messages]"
+                assert shown[0]["role"] == "system" and shown[1:] == full[dropped:]                   # the newest messages, whole
+                assert len(chat["a"]["gen_ai.input.messages"]) <= catalog.MAX_RECORDED_CHARS + 200
+            tokens = [c["a"]["gen_ai.usage.input_tokens"] for c in chats]
+            assert tokens[-1] > catalog.CONTEXT_LIMIT_TOKENS >= tokens[-2] and sum(tokens) > 300_000   # hundreds of thousands of tokens in one conversation
+        assert saw_truncation
+
+    def test_every_agent_run_has_a_system_prompt_input_and_output_and_runs_in_event_loop_cycles(self, sim):
+        by_id = {(s["tid"], s["sid"]): s for s in sim.spans}
+        kids = defaultdict(list)
+        for s in sim.spans:
+            if s["pid"] is not None:
+                kids[(s["tid"], s["pid"])].append(s)
+        for s in sim.spans:
+            op = s["a"].get("gen_ai.operation.name")
+            if s["name"].startswith("invoke_agent"):
+                assert s["a"]["gen_ai.system_instructions"] and s["a"]["gen_ai.input.messages"]
+                assert "gen_ai.output.messages" in s["a"] or s["err"]
+                cycles = kids[(s["tid"], s["sid"])]
+                assert cycles and {c["name"] for c in cycles} == {"execute_event_loop_cycle"}   # an agent's children are its cycles only
+                assert s["a"]["agent.loop.cycles"] == len(cycles)
+                assert s["a"]["agent.loop.tool_calls"] == sum(1 for c in cycles for k in kids[(c["tid"], c["sid"])] if k["name"].startswith("execute_tool"))
+            elif op in ("chat", "execute_tool"):   # chat and tool spans of an agent sit in one of its cycles
+                par = by_id[(s["tid"], s["pid"])]
+                assert par["name"] == "execute_event_loop_cycle" and par["a"]["gen_ai.agent.name"] == s["a"]["gen_ai.agent.name"]
+            elif s["name"] == "execute_event_loop_cycle":
+                inner = kids[(s["tid"], s["sid"])]
+                assert inner[0]["name"].startswith("chat") or any(k["name"].startswith("chat") for k in inner)
+                assert s["end"] >= max(k["end"] for k in inner) and s["end"] - max(k["end"] for k in inner) <= 50 * MS
 
     def test_the_listing_takes_an_account_id_and_every_valuation_passes_it_with_the_asset_id(self, story_sim):
         for c, ss in self.runs(story_sim):

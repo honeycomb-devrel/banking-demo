@@ -49,7 +49,7 @@ def test_story_dry_run_lists_the_runaway_conversations_and_without_story_there_a
     day = ["--start", "2026-09-22T04:00Z", "--hours", "24", "--per-day", "30", "--dry-run"]
     n = cli.main([*day, "--story"])
     out = capsys.readouterr().out
-    assert 5 <= n[3] <= 8 and "conversations with a runaway valuation turn (context limit 12,000 tokens)" in out and out.count("specialist ContextWindowExceededError") == n[3]
+    assert 5 <= n[3] <= 8 and "conversations with a runaway valuation turn (context limit 200,000 tokens)" in out and out.count("specialist ContextWindowExceededError") == n[3]
     assert cli.main(day)[3] == 0 and "runaway" not in capsys.readouterr().out
     # --runaway starts them in any window, here far from the story dates, at 6/24 of the per-day count
     n = cli.main(["--start", "2025-01-06T12:00Z", "--hours", "6", "--per-day", "30", "--runaway", "16-16", "--dry-run"])

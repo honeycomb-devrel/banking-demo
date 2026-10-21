@@ -17,13 +17,13 @@ ANALYST = ["Consensus is hold; estimates were revised up slightly last quarter."
 
 
 def asset_valuation(account, h, day, depth):
-    """The JSON a single-asset valuation tool returns: the position, its tax lots and the last `depth` daily closes (about 125-175 tokens).
+    """The JSON a single-asset valuation tool returns: the position, its tax lots and the last `depth` daily closes and volumes (200-420 closes are 2,200-4,600 tokens).
     Prices, lots and notes come from the traffic random source, so no two results are the same."""
     r = random.Random(R.getrandbits(64))
     d, closes, p = dt.date.fromisoformat(day), [], h["price"]
     while len(closes) < depth:  # newest first, a random walk back from today's price
         if d.weekday() < 5:
-            closes.append({"d": d.isoformat(), "c": round(p, 2)})
+            closes.append({"d": d.isoformat(), "c": round(p, 2), "v": r.randint(20_000, 9_000_000)})
             p *= r.gauss(1, .004 if h["asset_class"] in ("Bonds", "Cash") else .013)
         d -= dt.timedelta(days=1)
     lots = [{"acquired": (dt.date.fromisoformat(day) - dt.timedelta(days=r.randint(20, 1500))).isoformat(),
@@ -112,7 +112,7 @@ def plan_for(step, c, conv, day):
     if step == "valuation":
         h, acct = holdings(c, day), account_id(c)
         p["holdings"], p["account_id"] = h, acct
-        p["closes"] = 2 + random.Random(f"{c['id']}:closes").randrange(5)  # how many recent closes this customer's price service returns
+        p["closes"] = 200 + random.Random(f"{c['id']}:closes").randrange(220)  # how many daily closes this customer's price service returns
         listing = {"account_id": acct, "assets": [{k: x[k] for k in ("asset_id", "symbol", "name")} for x in h]}
         total = sum(x["quantity"] * x["price"] for x in h)
         return route("portfolio", R.choice(VALUATION_ASKS), R.choice(VALUATION_QS).format(acct=acct),

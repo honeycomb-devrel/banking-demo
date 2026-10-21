@@ -4,7 +4,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MAX_ATTR_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
 
@@ -20,10 +20,21 @@ RECOVERY = ["I'm sorry, {first}. Valuing all {n} of your holdings in one go was 
 def msg_user(t): return {"role": "user", "parts": [{"type": "text", "content": t}]}
 def msg_asst(t): return {"role": "assistant", "parts": [{"type": "text", "content": t}]}
 def msg_call(i, n, a): return {"role": "assistant", "parts": [{"type": "tool_call", "id": i, "name": n, "arguments": a}]}
-def msg_resp(i, r): return {"role": "user", "parts": [{"type": "tool_call_response", "id": i, "response": r}]}
+def msg_resp(i, r): return {"role": "tool", "parts": [{"type": "tool_call_response", "id": i, "response": r}]}
 def msg_calls(cs): return {"role": "assistant", "parts": [{"type": "tool_call", "id": i, "name": n, "arguments": a} for i, n, a in cs]}
-def msg_resps(rs): return {"role": "user", "parts": [{"type": "tool_call_response", "id": i, "response": r} for i, r in rs]}
 def out_of(m, reason): return [{**m, "finish_reason": reason}]
+
+
+def recorded(msgs, cap=MAX_RECORDED_CHARS):
+    """The messages as they are written on a span. When the history is longer than `cap` characters, the oldest messages are left out and
+    replaced by a note that says how many (as the Strands instrumentation does); the newest messages are kept whole."""
+    sizes = [len(jd(m)) for m in msgs]
+    if sum(sizes) <= cap:
+        return msgs
+    i, used = len(msgs), 0
+    while i > 1 and used + sizes[i - 1] <= cap:
+        i -= 1; used += sizes[i]
+    return [{"role": "system", "parts": [{"type": "text", "content": f"[instrumentation truncated {i} earlier messages]"}]}] + msgs[i:]
 
 
 class Turn:
@@ -34,14 +45,18 @@ class Turn:
                      "app.customer.id": conv["cust"]["id"],
                      "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME else "normal"}
         self.chats = 0
+        self.open, self.loops = {}, {}  # id(agent span) -> its open cycle; id(agent span) -> [cycles, tool calls]
 
-    def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False, fail=None):
+    def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False, fail=None, in_tok=None):
         """One model call. rl: first attempt gets HTTP 429 and is retried. stall: provider hangs until the caller gives up.
-        fail: (message, type) of an HTTP 400 answer."""
+        fail: (message, type) of an HTTP 400 answer. in_tok: input tokens when msgs_in is only the recorded part of the history.
+        Every model call is the first child of its own execute_event_loop_cycle, which also holds the tool calls it asks for."""
         tr = tracer(svc)
+        self.cycle(svc, agent, parent, s)
+        parent, s = self.open[id(parent)], s + ms(1)
         slow *= beats.chat_slow(self.t0)
         out_tok = tok(jd(out))
-        in_tok = overhead + tok(jd(msgs_in))  # the recorded messages are exactly what is counted
+        in_tok = in_tok or overhead + tok(jd(msgs_in))
         a = {**self.base, "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent, "gen_ai.request.model": MODEL,
              "gen_ai.response.model": MODEL, "gen_ai.request.stream": True, "gen_ai.input.messages": jd(msgs_in)}
         sp = start(tr, f"chat {MODEL}", CLIENT, parent, s, a)
@@ -76,6 +91,27 @@ class Turn:
             sp.set_attribute("gen_ai.server.time_to_first_token", round(R.uniform(.3, .7), 2))
         self.chats += 1
         return end(sp, e)
+
+    def cycle(self, svc, agent, parent, s):
+        """Start the event loop cycle of agent span `parent` at s, after ending the one before it."""
+        self.close_cycle(parent, s)
+        self.open[id(parent)] = start(tracer(svc), "execute_event_loop_cycle", INTERNAL, parent, s, {
+            **self.base, "gen_ai.operation.name": "execute_event_loop_cycle", "gen_ai.agent.name": agent})
+        self.loops.setdefault(id(parent), [0, 0])[0] += 1
+
+    def close_cycle(self, parent, t, *err):
+        cyc = self.open.pop(id(parent), None)
+        if cyc:
+            end(cyc, t, *err)
+        return cyc
+
+    def finish(self, agent, t, *err):
+        """End an agent (or tool) span: its last cycle ends at t, the agent a millisecond later, so that it lives as long as its children."""
+        if self.close_cycle(agent, t, *err):
+            t += ms(1)
+        if id(agent) in self.loops:
+            agent.set_attributes({"agent.loop.cycles": self.loops[id(agent)][0], "agent.loop.tool_calls": self.loops[id(agent)][1]})
+        return end(agent, t, *err)
 
     def run(self, tr_cli, lg_cli, cli_attrs):
         cx, conv, p, outcome, t0 = self.cx, self.conv, self.plan, self.outcome, self.t0
@@ -122,12 +158,13 @@ class Turn:
             if not abandoned:
                 aname, sname, _ = AGENTS[p["agent"]]
                 t += ms(1)
-                ask = start(tracer(orch), f"execute_tool {ask_name}", INTERNAL, conc, t, {
+                self.loops[id(conc)][1] += 1
+                ask = start(tracer(orch), f"execute_tool {ask_name}", INTERNAL, self.open[id(conc)], t, {
                     **self.base, "gen_ai.operation.name": "execute_tool", "gen_ai.agent.name": "Concierge", "gen_ai.tool.name": ask_name,
                     "gen_ai.tool.call.id": call_id, "gen_ai.tool.call.arguments": jd({"question": p["question"]})})
                 spec = start(tracer(sname), f"invoke_agent {aname}", INTERNAL, ask, t, {
                     **self.base, "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": aname, "gen_ai.request.model": MODEL,
-                    "gen_ai.input.messages": jd([msg_user(p["question"])])})
+                    "gen_ai.input.messages": jd([msg_user(p["question"])]), "gen_ai.system_instructions": jd([{"type": "text", "content": SYSTEM[aname]}])})
                 spans_up = [spec, ask, conc]
                 spec_over = 620
                 if not has_tool:
@@ -136,8 +173,8 @@ class Turn:
                 elif runaway:
                     t, spec_err = self.runaway(sname, aname, spec, t, spec_over)
                     if spec_err:  # the specialist failed and says nothing; its parent, the Concierge, handles the failure and still answers
-                        for sp in (spec, ask):
-                            t += ms(R.uniform(1, 3)); end(sp, t, *spec_err)
+                        t = self.finish(spec, t + ms(R.uniform(1, 3)), *spec_err)
+                        t = end(ask, t + ms(R.uniform(1, 3)), *spec_err)
                         answer = p["final_answer"] = R.choice(RECOVERY).format(first=conv["cust"]["first"], n=len(p["holdings"]))
                         t = self.chat(orch, "Concierge", conc, t + ms(1), hist + [user, call, msg_resp(call_id, f"{spec_err[1]}: {spec_err[0]}")],
                                       out_of(msg_asst(answer), "end_turn"), "end_turn", conc_over, rl_key == "conc2")
@@ -159,13 +196,13 @@ class Turn:
                 if not err and not spec_err:
                     spec.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(p["spec_answer"]), "end_turn")))
                     ask.set_attributes({"gen_ai.tool.call.result": p["spec_answer"]})
-                    end(spec, t); end(ask, t)
+                    t = self.finish(spec, t); end(ask, t)
                     t = self.chat(orch, "Concierge", conc, t + ms(1), hist + [user, call, msg_resp(call_id, p["spec_answer"])],
                                   out_of(msg_asst(answer), "end_turn"), "end_turn", conc_over, rl_key == "conc2")
         # close the chain
         if abandoned:
             e = self.cutoff - ms(6)
-            end(conc, e, "request cancelled by client", "CancelledError")
+            self.finish(conc, e - ms(1), "request cancelled by client", "CancelledError")
             e = self.cutoff - ms(4)
             end(api, e, "client closed request", "ClientClosedRequest")
             cerr = ("timeout", "java.net.SocketTimeoutException")
@@ -173,11 +210,10 @@ class Turn:
         else:
             if err:  # error from the tool bubbles up through the specialist, the ask_ tool, the Concierge
                 for sp in spans_up:
-                    t += ms(R.uniform(1, 3))
-                    end(sp, t, err[0], err[1])
+                    t = self.finish(sp, t + ms(R.uniform(1, 3)), err[0], err[1])
             else:
                 conc.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(answer), "end_turn")))
-                t += ms(R.uniform(1, 3)); end(conc, t)
+                t = self.finish(conc, t + ms(R.uniform(1, 3)))
             t += ms(R.uniform(1, 4))
             end(api, t, *(("Backend reported an error", err[1]) if err else ()))
             e = t + net() + ms(R.uniform(15, 60))
@@ -197,9 +233,10 @@ class Turn:
 
     def runaway(self, sname, aname, spec, t, over):
         """The specialist lists the customer's assets, then values them in batches: one model call asks for RUNAWAY_BATCH valuations at
-        once, the tools run side by side, and the next model call reads all the results and asks for the next batch. Every chat call
-        records and counts the whole history so far (prompt, every earlier request and its results), so input tokens climb until a call
-        is over CONTEXT_LIMIT_TOKENS and the provider rejects it. Returns (end, (message, type)); the error travels up like a tool timeout."""
+        once, the tools run side by side, and the next model call reads all the results and asks for the next batch. Every model call
+        counts the whole history so far (prompt, every earlier request and each result as a message of its own), so input tokens climb
+        until a call is over CONTEXT_LIMIT_TOKENS and the provider rejects it. The span records the newest messages (see `recorded`).
+        Returns (end, (message, type)); the error travels up like a tool timeout does."""
         p = self.plan
         acct, day = p["account_id"], fmt_utc(self.t0)[:10]
         msgs = [msg_user(p["question"])]
@@ -210,16 +247,17 @@ class Turn:
         for batch in batches + [None]:  # None: the final answer, if the context ever survived every asset
             in_tok = over + tok(jd(msgs))
             fail = (f"prompt is too long: {in_tok} tokens > {CONTEXT_LIMIT_TOKENS} maximum", OVERFLOW_ERROR) if in_tok > CONTEXT_LIMIT_TOKENS else None
-            if len(jd(msgs)) > MAX_ATTR_CHARS:
-                raise ValueError(f"runaway history of {len(jd(msgs))} characters does not fit in a span attribute (limit {MAX_ATTR_CHARS})")
+            shown = recorded(msgs)
+            if len(jd(shown)) > MAX_ATTR_CHARS:
+                raise ValueError(f"recorded history of {len(jd(shown))} characters does not fit in a span attribute (limit {MAX_ATTR_CHARS})")
             if batch:
                 ids = [toolu() for _ in batch]
                 call = msg_calls([(i, name, args) for i, (name, args, _, _) in zip(ids, batch)])
                 reply, reason = out_of(call, "tool_use"), "tool_use"
             else:
                 reply, reason = out_of(msg_asst(p["spec_answer"]), "end_turn"), "end_turn"
-            # model calls get slower with the size of the prompt: about 1 s per 10k tokens on top of the usual latency
-            t = self.chat(sname, aname, spec, t, msgs, reply, reason, over, slow=1 + in_tok / 10_000, fail=fail)
+            # model calls get slower with the size of the prompt: about 1 s per 200k tokens on top of the usual latency
+            t = self.chat(sname, aname, spec, t, shown, reply, reason, over, slow=1 + in_tok / 200_000, fail=fail, in_tok=in_tok)
             self.info["calls"] += 1; self.info["input_tokens"].append(in_tok)
             if fail or not batch:
                 return t, fail
@@ -228,7 +266,7 @@ class Turn:
                     for i, (name, args, result, srv) in zip(ids, batch)]
             t = max(ends)
             self.info["tool_calls"] += len(batch)
-            msgs += [call, msg_resps([(i, b[2]) for i, b in zip(ids, batch)])]
+            msgs += [call] + [msg_resp(i, b[2]) for i, b in zip(ids, batch)]
 
     def tool(self, sname, aname, spec, s, call_id, timeout, p=None):
         """execute_tool in the specialist -> CLIENT call -> tool backend SERVER span -> DB span. Returns (end, error).
@@ -243,7 +281,8 @@ class Turn:
             d = ms(max(4, ln(median, .5) * beats.tool_slow(self.t0, p["tool"])))
         e = s + d
         o = lambda x: min(ms(x), d // 25)  # small offsets, shrunk for very short calls
-        tool_sp = start(tracer(sname), f"execute_tool {p['tool']}", INTERNAL, spec, s, {
+        self.loops[id(spec)][1] += 1
+        tool_sp = start(tracer(sname), f"execute_tool {p['tool']}", INTERNAL, self.open[id(spec)], s, {
             **self.base, "gen_ai.operation.name": "execute_tool", "gen_ai.agent.name": aname, "gen_ai.tool.name": p["tool"],
             "gen_ai.tool.call.id": call_id, "gen_ai.tool.call.arguments": jd(p["args"])})
         http = start(tracer(sname), method, CLIENT, tool_sp, s + o(.5), {"http.request.method": method, "http.route": route_, "server.address": svc})

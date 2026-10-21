@@ -89,6 +89,8 @@ def build_conv(c, t_start, runaway=False):
         if o == "abandoned" or (turn.error and R.random() < .5):
             if not (runaway and "runaway" not in conv):  # a conversation with a runaway turn stays until it has happened
                 break  # the user leaves
+        if len(conv["turns"]) >= 6:
+            break  # a conversation has at most 6 turns, also when the user keeps retrying after errors
         if not turn.error:
             i += 1  # after an error the user retries the same step
         t = turn.client_end + ms(min(90, max(5, ln(18, .7))) * 1000)
