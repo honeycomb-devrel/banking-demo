@@ -120,3 +120,11 @@
 2026-10-21T02:03:08Z concierge-sim run_id=run-20261021T020304Z-1b068e env=simulated-ai-in-finance-demo conversations=168 spans=7585 window=2026-10-17T04:00:00Z..2026-10-18T04:00:00Z
 2026-10-21T02:03:12Z concierge-sim run_id=run-20261021T020308Z-1de2d3 env=simulated-ai-in-finance-demo conversations=118 spans=4864 window=2026-10-18T04:00:00Z..2026-10-19T04:00:00Z
 2026-10-21T02:03:19Z concierge-sim run_id=run-20261021T020312Z-8d96be env=simulated-ai-in-finance-demo conversations=259 spans=10332 window=2026-10-19T04:00:00Z..2026-10-20T04:00:00Z
+2026-10-21T02:38:46Z env-reset env=simulated-ai-in-finance-demo (the environment was deleted and created again; earlier runs for it are gone)
+2026-10-21T02:39:00Z concierge-sim run_id=run-20261021T023846Z-fbf4d2 env=simulated-ai-in-finance-demo conversations=242 spans=12596 window=2026-10-13T04:00:00Z..2026-10-14T04:00:00Z
+2026-10-21T02:39:08Z concierge-sim run_id=run-20261021T023900Z-83b7f1 env=simulated-ai-in-finance-demo conversations=265 spans=13801 window=2026-10-14T04:00:00Z..2026-10-15T04:00:00Z
+2026-10-21T02:39:17Z concierge-sim run_id=run-20261021T023908Z-99ed28 env=simulated-ai-in-finance-demo conversations=271 spans=13935 window=2026-10-15T04:00:00Z..2026-10-16T04:00:00Z
+2026-10-21T02:39:23Z concierge-sim run_id=run-20261021T023917Z-c76943 env=simulated-ai-in-finance-demo conversations=171 spans=8114 window=2026-10-16T04:00:00Z..2026-10-17T04:00:00Z
+2026-10-21T02:39:28Z concierge-sim run_id=run-20261021T023923Z-ccfd81 env=simulated-ai-in-finance-demo conversations=103 spans=6147 window=2026-10-17T04:00:00Z..2026-10-18T04:00:00Z
+2026-10-21T02:39:34Z concierge-sim run_id=run-20261021T023928Z-13d706 env=simulated-ai-in-finance-demo conversations=116 spans=6658 window=2026-10-18T04:00:00Z..2026-10-19T04:00:00Z
+2026-10-21T02:39:44Z concierge-sim run_id=run-20261021T023934Z-00019a env=simulated-ai-in-finance-demo conversations=335 spans=16897 window=2026-10-19T04:00:00Z..2026-10-20T04:00:00Z
