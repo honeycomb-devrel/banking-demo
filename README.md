@@ -144,6 +144,9 @@ concierge-android   POST                                     CLIENT root, ends w
 - `app.scenario` is `normal`, `timeout` or `context_overflow`. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
   It happens in two ways: the agent recovers and still answers, or the error bubbles up to the root and the user sees "Something went wrong…".
 - Evaluation scores (`completeness`, `relevance`, `hallucination`) are `gen_ai.evaluation.result` log records tied to an `invoke_agent` span.
+  They are stamped at the end of that span (severity INFO, verdict in `gen_ai.evaluation.score.label`), so they show on its timeline and not seconds
+  after it; the judge's real finish time is `evaluation.judged_at_unix_nano`. `user_feedback` events are stamped the same way, at the end of the
+  client root, with the real tap time in `app.feedback.tapped_at_unix_nano`. The alternatives are linking by trace id only, or a last span that holds the evaluations.
 
 The older `legacy/concierge_traffic.py` already uses several service names (`concierge-api`, `portfolio-service`,
 `trading-service`, `transfers-service`) but runs one agent and one message per trace. Its helpers

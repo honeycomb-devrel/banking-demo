@@ -183,7 +183,9 @@ class TestEvaluations:
         scored = defaultdict(list)
         for r in self.eval_logs(sim):
             run = agents[(r.trace_id, r.span_id)]
-            assert 2 * 1e9 <= r.timestamp - run["end"] <= 8 * 1e9
+            assert r.timestamp == run["end"]  # stamped at the end of the span it scores, so it shows on that span's timeline
+            assert 2 * 1e9 <= r.attributes["evaluation.judged_at_unix_nano"] - run["end"] <= 8 * 1e9  # the real judge time
+            assert r.severity_text == "INFO"
             scored[(r.trace_id, r.span_id)].append(r.attributes["gen_ai.evaluation.name"])
         info = turn_of_trace(sim)
         for key, run in agents.items():
@@ -207,14 +209,14 @@ class TestEvaluations:
         assert 0.3 <= min(completeness["tool_timeout_recovered"]) and max(completeness["tool_timeout_recovered"]) <= 0.5
         assert min(completeness["ok"]) >= 0.85
 
-    def test_user_feedback_records_carry_the_tap_time_and_follow_a_shown_answer(self, sim):
+    def test_user_feedback_is_stamped_at_the_end_of_the_client_span_and_keeps_the_tap_time(self, sim):
         fb = [r for r in sim.raw_logs if r.attributes.get("gen_ai.evaluation.name") == "user_feedback"]
         assert fb
         roots = {(s["tid"], s["sid"]): s for s in sim.spans if s["pid"] is None}
         for r in fb:
             root = roots[(r.trace_id, r.span_id)]  # the feedback belongs to the client span of the turn it rates
-            assert not root["err"] and r.timestamp > root["end"]
-            assert r.attributes["app.feedback.tapped_at_unix_nano"] == r.timestamp
+            assert not root["err"] and r.timestamp == root["end"]  # stamped at the end of the client span it rates
+            assert 2e9 <= r.attributes["app.feedback.tapped_at_unix_nano"] - root["end"] <= 20e9  # the real tap time
             assert (r.attributes["gen_ai.evaluation.score.label"], r.attributes["gen_ai.evaluation.score.value"]) in {("up", 1), ("down", 0)}
 
 
