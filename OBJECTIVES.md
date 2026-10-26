@@ -9,7 +9,7 @@ Work in this order. Each task lists how to know it is done.
 
 - Create a new environment in team `rimple-and-pals`, for example `concierge-sim`. Create an ingest key for it.
 - Add the key as project secret `SIM_HONEYCOMB_API_KEY` in Amp settings, then `amp orb restart-processes`.
-- Done when: `.env` in the orb contains `SIM_HONEYCOMB_API_KEY` and a one-span test reaches the new environment.
+- Done when: `.env` in the orb contains `SIM_HONEYCOMB_API_KEY` and a one-span test reaches the new environment. Status: done, the environment is `simulated-ai-in-finance-demo`.
 
 ## O1. Decide the service split
 
@@ -33,7 +33,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 - Turn count: 1–6, weighted to 2–3. Think time between turns: 5–90 s (log-normal). Idle gap above a few minutes starts a new conversation.
 - Intents follow the real app: portfolio, pending trades, transfer (form, then amount), rebalance (multi-step chips), free-text questions.
 - The history grows: each turn's `gen_ai.input.messages` includes the earlier turns, and token counts grow with it.
-- Outcomes per turn: `ok`, `tool_timeout_recovered`, `tool_timeout_failed` (error reaches the root), `provider_429_retry`, `slow_but_ok`, `abandoned` (the user cancels the hung call at a random time between 60 s and 4 min, before the 5 min app timeout; the server spans end 20-200 ms after the client root).
+- Outcomes per turn: `ok`, `tool_timeout_recovered` (the one timeout outcome: the agent answers that the tool did not respond; `tool_timeout_failed` no longer exists), `provider_429_retry`, `slow_but_ok`, `abandoned` (`app.scenario` `client_abandoned`: the user cancels the hung call at a random time between 60 s and 4 min, before the 5 min `APP_TIMEOUT_MS`; the server spans end 20-200 ms after the client root), and, only with a beat, `context_overflow` (O10) and `agent_bug` (O11).
 - Done when: a dry run prints 20 conversations as readable timelines (turn, start time, intent, outcome).
 
 ## O3. Span builder and offline validator
@@ -41,12 +41,13 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 - Build every turn as an in-memory tree first (use `InMemorySpanExporter`), check it, and only then export.
 - The validator fails the run on any of these:
   - a span without an explicit end time, or an end before its start;
-  - a child that starts before or ends after its parent;
+  - a child that starts before or ends after its parent (R2). Two exceptions: a DB span tagged `app.outlived_cancelled_parent` (the query of a tool call cancelled at the 8 s limit keeps running 2-5 min), and a SERVER span under a client root that the user cancelled (up to 1 s after the root);
   - an `invoke_agent` that ends more than 50 ms after its last child, or that lasts longer than its root span;
   - two `invoke_agent` spans for the same agent in one trace that overlap or that are not a real retry;
   - an `execute_tool` timeout span whose duration differs from the tool limit by more than 5%, or spans after a timeout that start before it ends;
   - a gap above 5 min between consecutive turns of one conversation;
-  - a log record that has `gen_ai.operation.name` set to `invoke_agent`, `chat` or `execute_tool`.
+  - a log record that has `gen_ai.operation.name` set to `invoke_agent`, `chat` or `execute_tool`;
+  - an `invoke_agent` without `gen_ai.output.messages` (R9), except the run of a turn with `app.scenario` `client_abandoned`.
 - Done when: the validator passes on 1,000 generated turns, and each rule has a deliberately broken span that makes it fail (done: `tests/test_validate.py`, `tests/test_concierge_generation.py`).
 
 ## O4. Variation (no repeated data)
@@ -67,8 +68,8 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 
 ## O6. Evaluation records
 
-- Rework `tools/emit_trading_evals.py` into a generator step. Scores for `completeness`, `relevance`, `hallucination` follow the outcome of the turn (timeout failed: low completeness).
-- Timestamp each record a few seconds after the span it scores. Point it at that span's trace and span id.
+- Rework `tools/emit_trading_evals.py` into a generator step. Scores for `completeness`, `relevance`, `hallucination` follow the outcome of the turn (recovered timeout: completeness 0.3-0.5; context overflow 0.1-0.3; agent bug 0-0.2; no records for a hang-up).
+- Stamp each record at the end of the `invoke_agent Concierge` span it scores, with the real judge time (2-8 s later) in `evaluation.judged_at_unix_nano`. Point it at that span's trace and span id. `user_feedback` events are stamped the same way, at the end of the client root, with the tap time in `app.feedback.tapped_at_unix_nano`.
 - Never set `gen_ai.operation.name` on these records (see pitfall 1).
 - Done when: in the new environment, a conversation's agent run count equals its number of `invoke_agent` spans.
 
@@ -76,7 +77,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 
 - Window: the 14 days ending at least 1 h before the run. Send one day at a time, oldest first.
 - Resumable: record each finished day in `runs.log` with the environment name and `run.id`. Re-running skips finished days and refuses to overlap.
-- Story beats across the two weeks, each one found by a query in the demo: a slow day on one tool backend (timeouts cluster on `get_portfolio_breakdown`), a provider rate-limit afternoon, a new app version with a bug, a prompt change that raises or lowers eval scores, a quiet weekend.
+- Story beats across the two weeks, each one found by a query in the demo: a slow day on one tool backend (timeouts cluster on `get_portfolio_breakdown`), a provider rate-limit afternoon, a new app version with a bug, a prompt change that raises or lowers eval scores, a quiet weekend, and an agent that blows up (O11).
 - Size: estimate events per day in the dry run (conversations × turns × about 10 spans) and check the Honeycomb plan limit before sending.
 - Done when: the dry run prints per-day counts and the estimated total, and a one-day real run matches the estimate within 10%.
 
@@ -100,7 +101,21 @@ Use the `honeycomb-mcp` tools on the new environment.
 - One turn, inside an ordinary conversation, whose context and cost grow with every tool call until the context window is exceeded and the agent fails with `ContextWindowExceededError` (10 tool calls per model call, 200,000-token window, 0.5-1.2 million tokens per conversation); the Concierge recovers and answers. 5-8 a day with `--story`. Details in `README.md`.
 - Done when: `python3 -m pytest` is green, a story dry run lists the runaway conversations with asset count, growing input tokens and the error,
   and (with the user's go-ahead) a real send shows `io.honeycomb.gen_ai.cost.estimated_total_cost` far above a normal `chat` call and
-  `gen_ai.usage.input_tokens` above 1,503. Status: done. The current shape (200,000-token window, event loop cycles, truncated recording) was sent as one week, 2026-10-13T04:00Z..10-20T04:00Z, into the re-created environment on 2026-10-21. Four 6 h trial runs (2026-10-08, 10-09, 10-12, 10-14) and one full day (2026-10-15T04:00Z..10-16T04:00Z, `--runaway 5-8`, 7 runaway conversations; 14,717 events in Honeycomb against 14,518 estimated) are in `runs.log`. A month before them, 2026-08-21T04:00Z..09-22T04:00Z (32 days, 6,761 conversations, 199 runaway, story beats for August/September), was sent on 2026-10-21 with seeds 2000+. The 10-15 day has the old shape (one tool call per model call, error at the client); the day 2026-10-17T04:00Z..10-18T04:00Z (`--runaway 5-8`, 8 runaway conversations) was sent with the 10-tool batches and the Concierge recovery (still the 200,000-token budget, clipped history). The day 2026-10-16T04:00Z..10-17T04:00Z (7 runaway conversations) has the current shape: account id in the tool arguments, full history on every chat span, 12,000-token budget.
+  `gen_ai.usage.input_tokens` above 1,503. Status: done. After the last `env-reset` (2026-10-21T02:38Z) `simulated-ai-in-finance-demo` holds the week 2026-10-13T04:00Z..10-20T04:00Z, one run per day (`runs.log`, run ids `run-20261021T023846Z-fbf4d2` through `run-20261021T023934Z-00019a`). Everything sent before the reset is gone: the month 2026-08-21..09-22, the weeks 09-22..10-06, the trial runs and the earlier versions of the days 10-13..10-20 (the lines stay in `runs.log` and the overlap guard ignores them). Whether to send the month again is open (see the data-age question below).
+
+## O11. Timelines audit follow-up (issues #15-#23)
+
+An audit of the week 10-13..10-20 (3,854 turns) found no child after its parent and no exception after its span, but confusing timelines. The new rules, all in the code and `README.md` ("Outcomes and the one-error rule"):
+
+- every agent run ends with an answer; a failure is the content of the answer (R9). A tool timeout is `tool_timeout_recovered` only;
+- one failure, one error chain: the timeout is the tool span, its HTTP span and the backend SERVER span (HTTP 499), so 3 error spans and 3 `exception` events per timeout trace;
+- the DB query of a cancelled tool call keeps running and ends 2-5 min later, tagged `app.outlived_cancelled_parent` (R2 exception);
+- a hang-up is a user cancel 60-240 s after sending (`client_abandoned`, 5 min `APP_TIMEOUT_MS`); the server spans end 20-200 ms after the client root;
+- evaluation records and feedback events are stamped at the end of their span;
+- only agent and model spans carry `gen_ai.conversation.id`;
+- the `agent_bug` story: an unhandled exception in `PortfolioSpecialist`'s own code, 1 error, both agents answer, low scores. The beat runs from 2026-10-19T17:00Z (p = 0.1) to 2026-10-21T04:00Z (p = 0.05 from 10-20T04:00Z).
+
+Send and audit (#23): the day 2026-10-20T04:00Z..10-21T04:00Z (`--story --seed 1019 --customer-seed 1 --per-day 250`, the same options as `concierge.backfill`) goes into the environment only with the owner's go-ahead. Then the audit queries run on that day: children after parent, exceptions after their span, evaluation records against the `invoke_agent` end, `invoke_agent` without output, error spans per timeout trace, `gen_ai.conversation.id` on non-agentic spans, abandoned durations, `agent_bug` conversations, and events per day against the estimate. Done when the docs match the code and the audit shows 0 violations apart from the two allowed cases.
 
 ## Later / open questions
 

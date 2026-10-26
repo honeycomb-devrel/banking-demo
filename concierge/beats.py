@@ -1,7 +1,7 @@
 """Story beats: time windows in which traffic, outcomes, latency or eval scores deviate from the normal baseline.
 
 `ACTIVE` is empty by default, so a run without `--story` is plain baseline traffic. `STORY` is the two-week story used for the
-demo backfill: the month 2026-08-21 .. 2026-09-22 and the two weeks 2026-09-22 .. 2026-10-06 and the week 2026-10-13 .. 10-20. Every beat is gated by its time window. Multipliers apply to the baseline; fields marked absolute replace it.
+demo backfill: the month 2026-08-21 .. 2026-09-22 and the two weeks 2026-09-22 .. 2026-10-06 and the days 2026-10-13 .. 10-21. Every beat is gated by its time window. Multipliers apply to the baseline; fields marked absolute replace it.
 """
 from dataclasses import dataclass, field
 
@@ -75,8 +75,10 @@ STORY = [
     B("prompt change lowers answer quality", "2026-10-17T14:00Z", "2026-10-19T13:00Z", hallucination=.4),
     B("market sell-off at the open", "2026-10-19T13:30Z", "2026-10-19T16:30Z",
       volume=2.4, flows={"portfolio": 2.5, "rebalance": 3, "trades": 1.5}),
-    # a portfolio-specialist release (17:00Z, 1 p.m. Eastern) totals positions wrongly for some customers until it is rolled back at the end of the demo week
+    # a portfolio-specialist release (17:00Z, 1 p.m. Eastern) totals positions wrongly for some customers; a partial fix at the start of 2026-10-20 halves the hit rate
     B("portfolio specialist release with a totals bug", "2026-10-19T17:00Z", "2026-10-20T04:00Z", agent_bug=.1),
+    # the send day, 2026-10-20: about 2-3 conversations hit it
+    B("portfolio specialist release with a totals bug, day 2", "2026-10-20T04:00Z", "2026-10-21T04:00Z", agent_bug=.05),
 ]
 
 
