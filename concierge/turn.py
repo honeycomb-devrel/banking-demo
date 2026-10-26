@@ -128,7 +128,8 @@ class Turn:
         cli = start(tr_cli, "POST", CLIENT, None, t0, cli_attrs)
         log(lg_cli, t0, "chat message sent", SeverityNumber.INFO, {"app.screen.name": "MainActivity"}, cli)
         api_tr = tracer("concierge-api")
-        api = start(api_tr, "POST /chat", SERVER, cli, t0 + net(), {**self.base, "http.request.method": "POST", "http.route": "/chat", "url.path": "/chat"})
+        edge = {k: v for k, v in self.base.items() if k != "gen_ai.conversation.id"}  # only agent and model spans carry the conversation id
+        api = start(api_tr, "POST /chat", SERVER, cli, t0 + net(), {**edge, "http.request.method": "POST", "http.route": "/chat", "url.path": "/chat"})
         t = api.start_time
         for nm, lo, hi in (("auth.verify_token", 3, 12), ("session.load", 5, 20), ("request.validate", 1, 3)):
             d = ms(R.uniform(lo, hi))

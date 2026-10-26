@@ -88,6 +88,20 @@ class TestGeneratedData:
             ids = {s["a"]["gen_ai.conversation.id"] for s in ss if "gen_ai.conversation.id" in s["a"]}
             assert len(ids) == 1
 
+    def test_only_agent_and_model_spans_carry_the_conversation_id(self, sim):
+        names = {"chat": set(), "invoke_agent": set(), "execute_tool": set(), "execute_event_loop_cycle": set()}
+        for s in sim.spans:
+            kind = s["name"].split(" ")[0]
+            has = "gen_ai.conversation.id" in s["a"]
+            if kind in names:
+                assert has, s["name"]  # every agent, model and tool-call span has it
+            else:
+                assert not has, f"{s['svc']} {s['name']} must not carry gen_ai.conversation.id"  # POST /chat, POST, auth, session, request.validate, DB, tool backends
+        assert {s["name"] for s in sim.spans if "POST /chat" == s["name"]}  # the API span exists and was checked
+        for r in sim.raw_logs:
+            if r.attributes.get("gen_ai.evaluation.name") in ("completeness", "relevance", "hallucination", "user_feedback"):
+                assert "gen_ai.conversation.id" in r.attributes
+
 
 class TestConversations:
     def test_one_to_six_turns(self, sim):

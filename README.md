@@ -122,7 +122,8 @@ Facts below come from live queries on conversations `a673c27b-…` and `0ced630a
 | `concierge-android` | `concierge-android` | Android OTel SDK. `service.version` `0.1.0-demo`. Resource: `session.id`, `app.installation.id`, `device.*`, `os.*`, `android.os.api_level`, `network.carrier.name`, `network.connection.type`. Screen: `app.screen.name`. |
 | `concierge-backend` | `concierge-backend` | **The monolith to split.** Node.js, OTel SDK 2.12.0, model `claude-haiku-4-5-20251001`, provider `anthropic`. |
 
-One user message is one trace. The conversation ties traces together with `gen_ai.conversation.id`.
+One user message is one trace. The conversation ties traces together with `gen_ai.conversation.id`. Only agent and model spans carry it
+(`invoke_agent`, `chat`, `execute_event_loop_cycle`, `execute_tool`) and the evaluation and feedback records; `POST /chat`, the client root, `auth`/`session`/`request.validate`, tool backends and DB spans do not.
 
 ```diagram
 concierge-android   POST                                     CLIENT root, ends when the app shows the answer
