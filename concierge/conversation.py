@@ -80,8 +80,8 @@ def build_conv(c, t_start, runaway=False):
         # feedback tap
         if turn.answered and R.random() < (.05 if o == "ok" else .3):
             down = R.random() < (.2 if o == "ok" else .8)
-            ft = turn.client_end + ms(R.uniform(2000, 20000))
-            log(lg, ft, "", SeverityNumber.UNSPECIFIED, {"event.name": "gen_ai.evaluation.result", **scr, "gen_ai.conversation.id": conv["id"],
+            ft = turn.client_end + ms(R.uniform(2000, 20000))  # the real tap; the record is stamped at the end of the client span it rates
+            log(lg, turn.client_end, "", SeverityNumber.UNSPECIFIED, {"event.name": "gen_ai.evaluation.result", **scr, "gen_ai.conversation.id": conv["id"],
                 "gen_ai.evaluation.name": "user_feedback", "gen_ai.evaluation.score.label": "down" if down else "up",
                 "gen_ai.evaluation.score.value": 0 if down else 1, "app.feedback.tapped_at_unix_nano": ft}, turn.client)
         if step == RUNAWAY_FLOW:
