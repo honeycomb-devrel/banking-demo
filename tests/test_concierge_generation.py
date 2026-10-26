@@ -21,10 +21,12 @@ def build(seed, hours=6, per_day=400, min_turns=0):
     spans, logs = collect()
     raw_logs = [r.log_record for r in LOGS.get_finished_logs()]
     exceptions = defaultdict(int)  # (trace id, span id) -> number of exception events
+    stacktraces = {}  # (trace id, span id) -> the exception.stacktrace of each exception event
     for s in SPANS.get_finished_spans():
         ctx = s.get_span_context()
         exceptions[(ctx.trace_id, ctx.span_id)] = sum(e.name == "exception" for e in s.events)
-    return types.SimpleNamespace(convs=convs, spans=spans, logs=logs, raw_logs=raw_logs, exceptions=exceptions, lo=START, hi=end)
+        stacktraces[(ctx.trace_id, ctx.span_id)] = [e.attributes.get("exception.stacktrace") for e in s.events if e.name == "exception"]
+    return types.SimpleNamespace(convs=convs, spans=spans, logs=logs, raw_logs=raw_logs, exceptions=exceptions, stacktraces=stacktraces, lo=START, hi=end)
 
 
 @pytest.fixture(scope="module")
@@ -288,6 +290,43 @@ class TestBeats:
         assert timeouts("portfolio", True) > .8       # every portfolio call that would have been fine times out
         assert timeouts("portfolio", False) < .15
         assert timeouts("pending trades", True) < .15  # another tool in the same window is untouched
+
+
+    def test_an_agent_bug_is_one_error_in_the_specialists_cycle_and_both_agents_answer(self, monkeypatch):
+        lo, hi = START + 2 * 60 * MIN, START + 4 * 60 * MIN
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("t", lo, hi, agent_bug=1.0)])
+        sim = build(seed=5, hours=6)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+        turns = {tid: t for tid, (_, t) in turn_of_trace(sim).items()}
+        bugs = [(tid, t) for tid, t in turns.items() if t[4] == "agent_bug"]
+        assert bugs and all(lo <= t[0] < hi and t[2] == "portfolio" for _, t in bugs)   # only portfolio turns, only inside the window
+        assert not [t for t in turns.values() if t[4] == "agent_bug" and not lo <= t[0] < hi]
+        agents = {(s["tid"], s["sid"]): s for s in sim.spans if s["name"] == "invoke_agent Concierge"}
+        scores = defaultdict(dict)
+        for r in LOGS.get_finished_logs():
+            a = r.log_record.attributes
+            if a.get("gen_ai.evaluation.name") in ("completeness", "relevance", "hallucination") and "gen_ai.operation.name" not in a:
+                scores[(r.log_record.trace_id, r.log_record.span_id)][a["gen_ai.evaluation.name"]] = a["gen_ai.evaluation.score.value"]
+        for tid, turn in bugs:
+            ss = by_trace(sim.spans)[tid]
+            erred = [s for s in ss if s["err"]]
+            assert len(erred) == 1 and erred[0]["name"] == "execute_event_loop_cycle" and erred[0]["svc"] == "portfolio-specialist"   # recorded once, where it happened
+            assert sim.exceptions[(tid, erred[0]["sid"])] == 1
+            stack = sim.stacktraces[(tid, erred[0]["sid"])][0]
+            assert stack.startswith(erred[0]["a"]["error.type"] + ":") and "\n    at " in stack
+            tool = next(s for s in ss if s["name"] == "execute_tool get_portfolio_breakdown")
+            assert not tool["err"] and tool["end"] <= erred[0]["end"]   # the bug is in the code after the tool returned
+            for name in ("invoke_agent PortfolioSpecialist", "invoke_agent Concierge"):   # both agents answer, neither is in error
+                assert "gen_ai.output.messages" in next(s for s in ss if s["name"] == name)["a"]
+            assert {s["a"]["app.scenario"] for s in ss if "app.scenario" in s["a"]} == {"agent_bug"}
+            assert not next(s for s in ss if s["pid"] is None)["err"] and turn[6]
+            conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
+            sc = scores[(tid, conc["sid"])]
+            assert sc["completeness"] <= .2 and sc["hallucination"] == 0
+
+    def test_the_story_has_an_agent_bug_beat_and_a_run_without_story_never_has_one(self):
+        assert any(b.agent_bug for b in beats.STORY)
+        assert "agent_bug" not in {o for o, _ in catalog.OUTCOMES}
 
 
 @pytest.fixture(scope="module")

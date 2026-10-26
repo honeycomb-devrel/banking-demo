@@ -4,7 +4,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import ABANDON_MS, AGENTS, CONTEXT_LIMIT_TOKENS, DB_OUTLIVE_S, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import ABANDON_MS, AGENT_BUG_ANSWER, AGENT_BUG_OUTCOME, AGENT_BUG_SPEC_ANSWER, AGENT_BUGS, AGENTS, CONTEXT_LIMIT_TOKENS, DB_OUTLIVE_S, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
 
@@ -46,7 +46,7 @@ class Turn:
         self.base = {"gen_ai.conversation.id": conv["id"], "gen_ai.provider.name": PROVIDER,
                      "app.customer.id": conv["cust"]["id"],
                      "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME
-                     else "client_abandoned" if outcome == "abandoned" else "normal"}
+                     else AGENT_BUG_OUTCOME if outcome == AGENT_BUG_OUTCOME else "client_abandoned" if outcome == "abandoned" else "normal"}
         self.chats = 0
         self.open, self.loops = {}, {}  # id(agent span) -> its open cycle; id(agent span) -> [cycles, tool calls]
 
@@ -187,12 +187,22 @@ class Turn:
                     t = self.chat(sname, aname, spec, t, [msg_user(p["question"])], out_of(tcall, "tool_use"), "tool_use", spec_over, rl_key == "spec1")
                     t += ms(1)
                     t, terr = self.tool(sname, aname, spec, t, tcall_id, timeout)
-                    result = terr[0] if terr else p["result"]  # a timeout is the tool result; the specialist says so in its answer
-                    sa = p["spec_answer"] if not terr else f"Sorry, I couldn't {p['what']} just now. The request timed out, so please try again in a moment."
-                    answer = p["final_answer"] if not terr else f"Sorry, I couldn't {p['what']} right now. Please try again in a moment."
-                    p["spec_answer"], p["final_answer"] = sa, answer
-                    t = self.chat(sname, aname, spec, t, [msg_user(p["question"]), tcall, msg_resp(tcall_id, result)],
-                                  out_of(msg_asst(sa), "end_turn"), "end_turn", spec_over, rl_key == "spec2")
+                    if outcome == AGENT_BUG_OUTCOME:
+                        # the tool returned; the specialist's own code that totals the positions throws. The exception is recorded once, on the cycle it
+                        # happened in; no second model call is made, the agent loop answers with the failure, and the agents above it carry no error.
+                        etype, emsg, frames = R.choice(AGENT_BUGS)
+                        t += ms(R.uniform(2, 8))
+                        self.close_cycle(spec, t, f"{etype}: {emsg}", etype, "\n".join([f"{etype}: {emsg}"] + frames))
+                        t += ms(R.uniform(1, 3))
+                        p["spec_answer"] = AGENT_BUG_SPEC_ANSWER.format(type=etype, message=emsg)
+                        p["final_answer"] = answer = AGENT_BUG_ANSWER.format(first=c["first"])
+                    else:
+                        result = terr[0] if terr else p["result"]  # a timeout is the tool result; the specialist says so in its answer
+                        sa = p["spec_answer"] if not terr else f"Sorry, I couldn't {p['what']} just now. The request timed out, so please try again in a moment."
+                        answer = p["final_answer"] if not terr else f"Sorry, I couldn't {p['what']} right now. Please try again in a moment."
+                        p["spec_answer"], p["final_answer"] = sa, answer
+                        t = self.chat(sname, aname, spec, t, [msg_user(p["question"]), tcall, msg_resp(tcall_id, result)],
+                                      out_of(msg_asst(sa), "end_turn"), "end_turn", spec_over, rl_key == "spec2")
                 if not spec_err:
                     spec.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(p["spec_answer"]), "end_turn")))
                     ask.set_attributes({"gen_ai.tool.call.result": p["spec_answer"]})

@@ -7,7 +7,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from common import env, runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import beats, runtime
-from .catalog import CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
+from .catalog import AGENT_BUG_OUTCOME, CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
 from .runtime import LOGS, SPANS
 from .traffic import generate
 from .validate import collect, validate
@@ -42,6 +42,15 @@ def report_runaway(convs):
         toks = r["input_tokens"]
         print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(s)[5:16]}  turn {r['turn'] + 1}/{len(c['turns'])}  assets {r['assets']:>3}  model calls {r['calls']:>2}  tool calls {r['tool_calls']:>3}  "
               f"input tokens {toks[0]:,} -> {toks[len(toks) // 2]:,} -> {toks[-1]:,}  {c['turns'][r['turn']][4]}: specialist {OVERFLOW_ERROR}, Concierge answered  {(e - s) / 1e9:.0f}s")
+
+
+def report_agent_bug(convs):
+    """Each conversation with a turn that hit a bug in the PortfolioSpecialist code."""
+    hits = [(c, i, t) for c in convs for i, t in enumerate(c["turns"]) if t[4] == AGENT_BUG_OUTCOME]
+    if hits:
+        print(f"\nconversations with an agent bug in PortfolioSpecialist ({len(hits)}):")
+        for c, i, t in hits:
+            print(f"- {c['id'][:8]} {c['cust']['name']:<18} {fmt_utc(t[0])[5:16]}  turn {i + 1}/{len(c['turns'])}  {(t[1] - t[0]) / 1e9:.0f}s  {t[5]!r}")
 
 
 def send(key):
@@ -92,6 +101,7 @@ def main(argv=None):
     errs = validate(spans, logs, start, endt)
     report(convs, spans, start, endt)
     report_runaway(convs)
+    report_agent_bug(convs)
     if errs:
         print(f"\nVALIDATION FAILED ({len(errs)}):")
         for e in errs[:20]:

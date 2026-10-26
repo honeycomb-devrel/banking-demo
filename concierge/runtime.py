@@ -64,12 +64,12 @@ def start(tr, name, kind, parent, s, attrs):
                          attributes=attrs, start_time=s)
 
 
-def end(sp, e, err=None, etype=None):
-    """Every span ends here with an explicit end time. err is the status message of a failed span."""
+def end(sp, e, err=None, etype=None, stack=None):
+    """Every span ends here with an explicit end time. err is the status message of a failed span; stack its stack trace, if it has one."""
     if err:
         sp.set_attribute("error.type", etype)
         sp.set_status(Status(StatusCode.ERROR, err))
-        sp.add_event("exception", {"exception.type": etype, "exception.message": err}, timestamp=e)
+        sp.add_event("exception", {"exception.type": etype, "exception.message": err, **({"exception.stacktrace": stack} if stack else {})}, timestamp=e)
     sp.end(end_time=e)
     return e
 

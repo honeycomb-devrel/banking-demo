@@ -20,6 +20,23 @@ MAX_RECORDED_CHARS = 30_000
 MAX_ATTR_CHARS = 60_000  # Honeycomb rejects an event with a string field over 64 KB; the generator stops before it gets there
 OVERFLOW_ERROR = "ContextWindowExceededError"
 RUNAWAY_BATCH = 10  # tool calls the model asks for in one request (after the one call that lists the assets)
+AGENT_BUG_OUTCOME, AGENT_BUG_TOOL = "agent_bug", "get_portfolio_breakdown"  # a bug in PortfolioSpecialist's own code, after this tool returned
+# (error type, message, stack) of the unhandled exception in the code that totals the positions; the app is Node.js (TypeScript)
+_SDK = ["    at EventLoop.runCycle (/app/node_modules/@strands-agents/sdk/dist/src/agent/event-loop.js:212:19)",
+        "    at async Agent.invoke (/app/node_modules/@strands-agents/sdk/dist/src/agent/agent.js:143:9)"]
+AGENT_BUGS = [("TypeError", "Cannot read properties of undefined (reading 'marketValue')",
+               ["    at positionValue (/app/src/agents/portfolio/totals.ts:58:27)", "    at Array.reduce (<anonymous>)",
+                "    at totalPositions (/app/src/agents/portfolio/totals.ts:41:22)", "    at summarizeBreakdown (/app/src/agents/portfolio/summary.ts:19:30)"] + _SDK),
+              ("TypeError", "Cannot read properties of null (reading 'toFixed')",
+               ["    at formatClass (/app/src/agents/portfolio/summary.ts:33:41)", "    at Array.map (<anonymous>)",
+                "    at summarizeBreakdown (/app/src/agents/portfolio/summary.ts:27:24)"] + _SDK),
+              ("RangeError", "toFixed() digits argument must be between 0 and 100",
+               ["    at Number.toFixed (<anonymous>)", "    at weightOf (/app/src/agents/portfolio/totals.ts:72:35)",
+                "    at totalPositions (/app/src/agents/portfolio/totals.ts:46:18)", "    at summarizeBreakdown (/app/src/agents/portfolio/summary.ts:19:30)"] + _SDK)]
+AGENT_BUG_SPEC_ANSWER = ("I couldn't total your positions. An unexpected error ({type}: {message}) happened in my own code after the portfolio data came back, "
+                         "so I have no figures to give you.")
+AGENT_BUG_ANSWER = ("Sorry, {first}, my portfolio specialist hit an internal error while adding up your positions, so I can't show your portfolio right now. "
+                    "Nothing is wrong with your account. Please try again later.")
 RUNAWAY_FLOW, RUNAWAY_OUTCOME = "valuation", "context_overflow"  # a scenario of its own: not in START_FLOWS or OUTCOMES, so only beats start it
 
 FIRST = ["Dana", "Marcus", "Priya", "Jordan", "Elena", "Tomás", "Aisha", "Wei", "Chloe", "Omar", "Ingrid", "Sam",
