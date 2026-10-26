@@ -33,7 +33,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 - Turn count: 1–6, weighted to 2–3. Think time between turns: 5–90 s (log-normal). Idle gap above a few minutes starts a new conversation.
 - Intents follow the real app: portfolio, pending trades, transfer (form, then amount), rebalance (multi-step chips), free-text questions.
 - The history grows: each turn's `gen_ai.input.messages` includes the earlier turns, and token counts grow with it.
-- Outcomes per turn: `ok`, `tool_timeout_recovered`, `tool_timeout_failed` (error reaches the root), `provider_429_retry`, `slow_but_ok`, `abandoned` (the user cancels the hung call at a random time between 60 s and 4 min, before the 5 min app timeout; the server spans end 20-200 ms after the client root).
+- Outcomes per turn: `ok`, `tool_timeout_recovered` (the agents answer that the tool did not respond; the old `tool_timeout_failed` is merged into it), `provider_429_retry`, `slow_but_ok`, `abandoned` (the user cancels the hung call at a random time between 60 s and 4 min, before the 5 min app timeout; the server spans end 20-200 ms after the client root).
 - Done when: a dry run prints 20 conversations as readable timelines (turn, start time, intent, outcome).
 
 ## O3. Span builder and offline validator
@@ -41,12 +41,13 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 - Build every turn as an in-memory tree first (use `InMemorySpanExporter`), check it, and only then export.
 - The validator fails the run on any of these:
   - a span without an explicit end time, or an end before its start;
-  - a child that starts before or ends after its parent;
+  - a child that starts before or ends after its parent (a database span tagged `app.outlived_cancelled_parent` may end after it; a server span under the client root may end up to about 1 s after it);
   - an `invoke_agent` that ends more than 50 ms after its last child, or that lasts longer than its root span;
   - two `invoke_agent` spans for the same agent in one trace that overlap or that are not a real retry;
   - an `execute_tool` timeout span whose duration differs from the tool limit by more than 5%, or spans after a timeout that start before it ends;
   - a gap above 5 min between consecutive turns of one conversation;
-  - a log record that has `gen_ai.operation.name` set to `invoke_agent`, `chat` or `execute_tool`.
+  - a log record that has `gen_ai.operation.name` set to `invoke_agent`, `chat` or `execute_tool`;
+  - an `invoke_agent` without `gen_ai.output.messages`, except in a `client_abandoned` turn (R9).
 - Done when: the validator passes on 1,000 generated turns, and each rule has a deliberately broken span that makes it fail (done: `tests/test_validate.py`, `tests/test_concierge_generation.py`).
 
 ## O4. Variation (no repeated data)
@@ -67,7 +68,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 
 ## O6. Evaluation records
 
-- Rework `tools/emit_trading_evals.py` into a generator step. Scores for `completeness`, `relevance`, `hallucination` follow the outcome of the turn (timeout failed: low completeness).
+- Rework `tools/emit_trading_evals.py` into a generator step. Scores for `completeness`, `relevance`, `hallucination` follow the outcome of the turn (a timeout or an agent bug: low completeness).
 - Timestamp each record a few seconds after the span it scores. Point it at that span's trace and span id.
 - Never set `gen_ai.operation.name` on these records (see pitfall 1).
 - Done when: in the new environment, a conversation's agent run count equals its number of `invoke_agent` spans.

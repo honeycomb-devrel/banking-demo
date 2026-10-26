@@ -13,7 +13,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | Path | What it does | Status |
 | --- | --- | --- |
 | `card_auth/` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. `model.py` is the shared model, `baseline.py` and `outliers.py` are the command lines. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
-| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R8, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use: 2026-09-22..10-06 was backfilled into `simulated-ai-in-finance-demo` (see `runs.log`). The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
+| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R9, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use: 2026-09-22..10-06 was backfilled into `simulated-ai-in-finance-demo` (see `runs.log`). The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
 | `tools/emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. Run with `python3 -m tools.emit_trading_evals <target>`. | In use. Fixed, see "Known pitfalls". |
 | `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`). | In use. |
 | `legacy/` | Earlier versions and one-off stories of the card-auth demo (`card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py`) and the one-message-per-trace Concierge prototype (`concierge_traffic.py`, not the shape of the real app, see below). Run as `python3 -m legacy.<name>`. Most have no `--dry-run` and send as soon as they run. | Legacy. Keep for reference. No tests. |
@@ -34,9 +34,9 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `evals.py` | Evaluation log records after each Concierge run. |
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
-| `validate.py` | The offline checks R1-R8 and `collect()`. |
+| `validate.py` | The offline checks R1-R9 and `collect()`. R9: every `invoke_agent` has `gen_ai.output.messages`, except `app.scenario = client_abandoned`. |
 | `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. |
-| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality) and the 2026-09-22..10-06 two weeks. Off unless `--story`. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality) and the 2026-09-22..10-06 two weeks, and the week 2026-10-13..10-20 (with a portfolio-specialist release that has a totals bug, `agent_bug`). Off unless `--story`. |
 | `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. |
 
 ## Tests
@@ -51,7 +51,7 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 
 | File | Checks |
 | --- | --- |
-| `test_validate.py` | Each rule R1-R8 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min). |
+| `test_validate.py` | Each rule R1-R9 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min). |
 | `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned); evaluation records point at their `invoke_agent` span and follow the outcome; customers, app versions and the volume shape. |
 | `test_concierge_cli.py` | The guards before a send (1 h rule, `--env-name`, key, never `trading-system-app`, no overlap with `runs.log`), what is written to `runs.log`, and that a rejected batch stops the run. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, and both command lines. |
@@ -73,7 +73,7 @@ It lists the customer's 100-200 assets (`customers.holdings`), then values them 
 (`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model call reads all 10 results and asks for the next 10.
 
 Shape of every agent run (all flows, as in the Strands-based `bank-demo` app): `invoke_agent` has `gen_ai.system_instructions`,
-`gen_ai.input.messages` and `gen_ai.output.messages` (no output when it fails) and the counts `agent.loop.cycles` and `agent.loop.tool_calls`.
+`gen_ai.input.messages` and `gen_ai.output.messages` (every run has one, except the run the client hung up on) and the counts `agent.loop.cycles` and `agent.loop.tool_calls`.
 Its children are `execute_event_loop_cycle` spans. A cycle holds one `chat` call and the `execute_tool` calls that call asked for; the
 last cycle has only the final `chat`. A sub-agent's `invoke_agent` sits under the Concierge's `execute_tool ask_*`. An `invoke_agent` ends
 at most a few ms after its last cycle, so it lives as long as its children (rule R3).
@@ -85,7 +85,7 @@ at most a few ms after its last cycle, so it lives as long as its children (rule
 | Smallest portfolio | 100 assets = at least 220,000 tokens of results | so every runaway turn overflows, after 44-90 assets (6-11 model calls) |
 | Tokens | input tokens climb from about 650 by 35-45k per batch to 200-250k on the rejected call; summed over the conversation 0.5-1.2 million. Cost about $0.5-1.2 per runaway turn on this model. | |
 | Recorded messages | `gen_ai.input.messages` holds the newest messages up to 30,000 characters; older ones are replaced by a first message `{"role": "system", ... "[instrumentation truncated N earlier messages]"}`, as the Strands instrumentation does. The token counts are those of the whole history. Honeycomb rejects a string field over 64 KB, `MAX_ATTR_CHARS` stops a dry run that gets near it. Each tool result is a message of its own with role `tool`. | `turn.recorded` |
-| Overflow | the model call with input over the window gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, its cycle, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error and the specialist has no output. | `turn.Turn.runaway` |
+| Overflow | the model call with input over the window gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, its cycle, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error; the specialist still has an output that says it could not finish. | `turn.Turn.runaway` |
 | Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
 | Duration | 30-60 s; the app waits (streamed request). R1 caps any span at 10 min. | |
 
@@ -142,8 +142,14 @@ concierge-android   POST                                     CLIENT root, ends w
 - Inputs: chips ("Show my portfolio", "Show my pending trades", "Transfer money", "Rebalance my portfolio")
   and free text ("Add $400.00 to my account.").
 - `gen_ai.input.messages` carries the full history on every call. Later turns are bigger.
-- `app.scenario` is `normal`, `timeout` or `context_overflow`. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
-  It happens in two ways: the agent recovers and still answers, or the error bubbles up to the root and the user sees "Something went wrong…".
+- `app.scenario` is `normal`, `timeout`, `context_overflow`, `agent_bug` or `client_abandoned`. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
+  Rule: every agent run ends with an answer, and a failure is the content of the answer (validator R9; only the client hang-up has none). The specialist
+  says the tool did not respond, the Concierge passes that on, and the user sees an answer. The error is recorded once, where it was raised, and not on
+  the spans above it: for a timeout the tool span, its HTTP client span and the backend SERVER span (499 `ClientClosedRequest`). The tool is cancelled
+  at 8,000 ms, but its database query has no statement timeout and ends 2-5 minutes later, not as an error, tagged `app.outlived_cancelled_parent`.
+  It is the only span that ends after its parent (R2) and it has no `gen_ai.conversation.id`; `schedule()` leaves room for it before the window end.
+  `agent_bug` (story beat, 2026-10-19T17:00Z..10-20T04:00Z): the tool returns, then the PortfolioSpecialist's own code throws. One error and one `exception`
+  event with `exception.stacktrace` on the specialist's `execute_event_loop_cycle`; both agents answer with the failure; scores are low.
 - Evaluation scores (`completeness`, `relevance`, `hallucination`) are `gen_ai.evaluation.result` log records tied to an `invoke_agent` span.
   They are stamped at the end of that span (severity INFO, verdict in `gen_ai.evaluation.score.label`), so they show on its timeline and not seconds
   after it; the judge's real finish time is `evaluation.judged_at_unix_nano`. `user_feedback` events are stamped the same way, at the end of the
@@ -173,7 +179,7 @@ Rules for the generator:
 
 - A person waits 5–90 s between messages. A conversation has at most a few minutes of idle time; after that, start a new `gen_ai.conversation.id`.
 - Every span gets an explicit end time. An unended span in a backfill ends at "now" and lasts days.
-- A child span never ends after its parent. A parent ends when its last child ends, plus a small amount of work.
+- A child span never ends after its parent (the one exception is the tagged database query of a cancelled tool call, see "The real app"). A parent ends when its last child ends, plus a small amount of work.
 - One `invoke_agent` per agent per turn. A second one is allowed only for a real retry, and it must start after the first one ends.
 - A timeout is the tool's time limit (8000 ms), not the length of the turn. Spans after it start after it.
 
@@ -200,7 +206,7 @@ Question: can we send events with future timestamps, so a demo is prepared ahead
 
 **Recommended design (not built yet):**
 
-1. Build and validate a batch as today (R1-R8), but store it instead of sending it: one SQLite row per trace (one turn, all services) with its 3 evaluation records, and a `release_at` time.
+1. Build and validate a batch as today (R1-R9), but store it instead of sending it: one SQLite row per trace (one turn, all services) with its 3 evaluation records, and a `release_at` time.
 2. `release_at` is the latest end time in that unit, including the evaluation records. A trace that crosses the release time is released whole, never span by span.
 3. A release command sends every unit that is due, then marks it released after a 200. An optional `--lead-min` (at most 50) sends units that many minutes early.
 4. If the release command is down, the next run sends all due units with their original timestamps. They arrive late but look the same in Honeycomb.
