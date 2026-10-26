@@ -33,7 +33,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 - Turn count: 1–6, weighted to 2–3. Think time between turns: 5–90 s (log-normal). Idle gap above a few minutes starts a new conversation.
 - Intents follow the real app: portfolio, pending trades, transfer (form, then amount), rebalance (multi-step chips), free-text questions.
 - The history grows: each turn's `gen_ai.input.messages` includes the earlier turns, and token counts grow with it.
-- Outcomes per turn: `ok`, `tool_timeout_recovered`, `tool_timeout_failed` (error reaches the root), `provider_429_retry`, `slow_but_ok`, `abandoned` (user leaves before the answer; the root ends at the app timeout).
+- Outcomes per turn: `ok`, `tool_timeout_recovered`, `tool_timeout_failed` (error reaches the root), `provider_429_retry`, `slow_but_ok`, `abandoned` (the user cancels the hung call at a random time between 60 s and 4 min, before the 5 min app timeout; the server spans end 20-200 ms after the client root).
 - Done when: a dry run prints 20 conversations as readable timelines (turn, start time, intent, outcome).
 
 ## O3. Span builder and offline validator

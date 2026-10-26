@@ -171,12 +171,23 @@ class TestOutcomes:
             assert not next(s for s in ss if s["pid"] is None)["err"]
             assert any(s["err"] and s["name"].startswith("execute_tool") for s in ss)
 
-    def test_abandoned_turns_end_at_the_app_timeout(self, sim):
+    def test_abandoned_turns_are_a_user_cancel_at_a_random_time_and_the_server_ends_after_the_client(self, sim):
         found = self.spans_of(sim, "abandoned")
-        assert found
+        assert len(found) >= 5
+        lengths = set()
         for ss, turn in found:
-            assert turn[1] - turn[0] == 30_000 * MS
-            assert next(s for s in ss if s["pid"] is None)["err"]
+            lo, hi = catalog.ABANDON_MS
+            assert lo * MS <= turn[1] - turn[0] <= hi * MS < catalog.APP_TIMEOUT_MS * MS
+            lengths.add(turn[1] - turn[0])
+            root = next(s for s in ss if s["pid"] is None)
+            assert root["err"] and root["a"]["error.type"] == "java.io.IOException" and root["end"] == turn[1]
+            api, conc = (next(s for s in ss if s["name"] == n) for n in ("POST /chat", "invoke_agent Concierge"))
+            hung = next(s for s in ss if s["name"].startswith("chat ") and s["pid"] != conc["sid"] and s["a"]["gen_ai.agent.name"] == "Concierge")
+            assert (hung["a"]["error.type"], conc["a"]["error.type"]) == ("AbortError", "CancelledError")
+            assert hung["end"] <= conc["end"] <= api["end"]
+            assert 20 * MS <= hung["end"] - root["end"] and api["end"] - root["end"] <= 200 * MS
+            assert {s["a"]["app.scenario"] for s in ss if "app.scenario" in s["a"]} == {"client_abandoned"}
+        assert len(lengths) == len(found)  # no flat line of equal durations
 
     def test_rate_limited_calls_retry_after_the_429(self, sim):
         found = [s for s in sim.spans if s["a"].get("http.response.status_code") == 429]

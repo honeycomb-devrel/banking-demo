@@ -67,6 +67,23 @@ class TestR2ParentChild:
         t = good_trace(); t[1]["pid"] = 999
         assert rules(t) == ["R2"]
 
+    def hung_up(self, after_ms):
+        """The client gives up at 1000 ms; the API span (SERVER, under the root) and the agent end after_ms later."""
+        t = good_trace()
+        t[1]["kind"] = "SERVER"
+        t[1]["end"] = t[2]["end"] = t[3]["end"] = t[0]["end"] + after_ms * MS
+        return t
+
+    def test_server_span_may_end_up_to_a_second_after_the_client_root(self):
+        assert rules(self.hung_up(1000), hi=2 * HOUR) == []
+
+    def test_server_span_ending_more_than_a_second_after_the_client_root(self):
+        assert rules(self.hung_up(1001)) == ["R2"]
+
+    def test_a_non_server_child_may_not_end_after_the_client_root(self):
+        t = self.hung_up(100); t[1]["kind"] = "INTERNAL"
+        assert rules(t) == ["R2"]
+
 
 class TestR3AgentTiming:
     def agent_ending_after_child(self, gap_ms):
