@@ -21,10 +21,12 @@ def build(seed, hours=6, per_day=400, min_turns=0):
     spans, logs = collect()
     raw_logs = [r.log_record for r in LOGS.get_finished_logs()]
     exceptions = defaultdict(int)  # (trace id, span id) -> number of exception events
+    stacktraces = {}  # (trace id, span id) -> the exception.stacktrace of each exception event
     for s in SPANS.get_finished_spans():
         ctx = s.get_span_context()
         exceptions[(ctx.trace_id, ctx.span_id)] = sum(e.name == "exception" for e in s.events)
-    return types.SimpleNamespace(convs=convs, spans=spans, logs=logs, raw_logs=raw_logs, exceptions=exceptions, lo=START, hi=end)
+        stacktraces[(ctx.trace_id, ctx.span_id)] = [e.attributes.get("exception.stacktrace") for e in s.events if e.name == "exception"]
+    return types.SimpleNamespace(convs=convs, spans=spans, logs=logs, raw_logs=raw_logs, exceptions=exceptions, stacktraces=stacktraces, lo=START, hi=end)
 
 
 @pytest.fixture(scope="module")
@@ -165,27 +167,42 @@ class TestOutcomes:
         for s in timeouts:
             assert 8000 <= (s["end"] - s["start"]) / MS <= 8025
 
-    def test_a_timeout_is_an_error_only_where_it_was_raised(self, sim):
-        """Tool span, its HTTP call and the backend spans carry the error and one exception event each; no agent, cycle or chat does."""
-        found = self.spans_of(sim, "tool_timeout_failed") + self.spans_of(sim, "tool_timeout_recovered")
+    def test_a_timeout_is_one_error_chain_from_the_tool_down_and_the_agents_still_answer(self, sim):
+        """Tool span, its HTTP call and the backend SERVER span (499) carry the error and one exception event each; no agent, cycle, chat, API
+        span or client root does. Both agents and the client get an answer."""
+        found = self.spans_of(sim, "tool_timeout_recovered")
+        assert found
+        for ss, turn in found:
+            by = {s["sid"]: s for s in ss}
+            erred = [s for s in ss if s["err"]]
+            tool = next(s for s in erred if s["name"].startswith("execute_tool"))
+            http = next(s for s in ss if s["pid"] == tool["sid"])
+            srv = next(s for s in ss if s["pid"] == http["sid"])
+            assert {s["sid"] for s in erred} == {tool["sid"], http["sid"], srv["sid"]}   # one chain: tool -> HTTP call -> backend
+            assert srv["a"]["http.response.status_code"] == 499 and srv["a"]["error.type"] == "ClientClosedRequest"
+            assert all(sim.exceptions[(s["tid"], s["sid"])] == 1 for s in erred)
+            assert sum(sim.exceptions[(s["tid"], s["sid"])] for s in ss) == 3
+            assert not next(s for s in ss if s["pid"] is None)["err"]
+            agents = [s for s in ss if s["name"].startswith("invoke_agent")]
+            assert len(agents) == 2 and all("gen_ai.output.messages" in s["a"] for s in agents)
+            assert turn[6]   # the client shows an answer
+
+    def test_only_the_database_query_of_a_timeout_outlives_its_parent(self, sim):
+        """The tool is cancelled at 8 s, the query has no statement timeout and ends 2-5 minutes in, untagged by conversation, not as an error."""
+        found = self.spans_of(sim, "tool_timeout_recovered")
         assert found
         for ss, _ in found:
-            erred = [s for s in ss if s["err"]]
-            assert all(sim.exceptions[(s["tid"], s["sid"])] == 1 for s in erred)
-            assert sum(sim.exceptions[(s["tid"], s["sid"])] for s in ss) == len(erred)
-            tool_chain = [s for s in erred if s["pid"] is not None and s["name"] != "POST /chat"]   # the client root and the API span report the HTTP failure
-            assert len(tool_chain) == 4   # tool span, its HTTP call, the backend SERVER span, the DB span
-            assert not any(s["a"].get("gen_ai.operation.name") in ("invoke_agent", "chat", "execute_event_loop_cycle") for s in erred)
-
-    def test_failed_timeout_reaches_the_client_and_recovered_one_does_not(self, sim):
-        failed = [ss for ss, t in self.spans_of(sim, "tool_timeout_failed") if any(s["a"].get("gen_ai.tool.name") and s["err"] for s in ss)]
-        assert failed
-        for ss in failed:
-            root = next(s for s in ss if s["pid"] is None)
-            assert root["err"]
-        for ss, _ in self.spans_of(sim, "tool_timeout_recovered"):
-            assert not next(s for s in ss if s["pid"] is None)["err"]
-            assert any(s["err"] and s["name"].startswith("execute_tool") for s in ss)
+            by = {s["sid"]: s for s in ss}
+            late = [s for s in ss if s["pid"] in by and s["end"] > by[s["pid"]]["end"]]
+            assert len(late) == 1
+            db = late[0]
+            assert db["a"]["app.outlived_cancelled_parent"] is True and db["a"]["db.system.name"] == "postgresql"
+            assert not db["err"] and "gen_ai.conversation.id" not in db["a"]
+            assert 120 <= (db["end"] - db["start"]) / MS / 1000 <= 300
+            assert db["end"] > next(s for s in ss if s["pid"] is None)["end"]
+            assert sum("app.outlived_cancelled_parent" in s["a"] for s in ss) == 1
+        for s in sim.spans:   # no other span of any outcome carries the tag
+            assert ("app.outlived_cancelled_parent" in s["a"]) == (s["a"].get("db.system.name") is not None and s["end"] - s["start"] > 100_000 * MS)
 
     def test_abandoned_turns_are_a_user_cancel_at_a_random_time_and_the_server_ends_after_the_client(self, sim):
         found = self.spans_of(sim, "abandoned")
@@ -246,7 +263,6 @@ class TestEvaluations:
             if r.attributes["gen_ai.evaluation.name"] == "completeness":
                 outcome = info[agents[(r.trace_id, r.span_id)]["tid"]][1][4]
                 completeness[outcome].append(r.attributes["gen_ai.evaluation.score.value"])
-        assert max(completeness["tool_timeout_failed"]) <= 0.2
         assert 0.3 <= min(completeness["tool_timeout_recovered"]) and max(completeness["tool_timeout_recovered"]) <= 0.5
         assert min(completeness["ok"]) >= 0.85
 
@@ -276,12 +292,49 @@ class TestBeats:
         assert timeouts("pending trades", True) < .15  # another tool in the same window is untouched
 
 
+    def test_an_agent_bug_is_one_error_in_the_specialists_cycle_and_both_agents_answer(self, monkeypatch):
+        lo, hi = START + 2 * 60 * MIN, START + 4 * 60 * MIN
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("t", lo, hi, agent_bug=1.0)])
+        sim = build(seed=5, hours=6)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+        turns = {tid: t for tid, (_, t) in turn_of_trace(sim).items()}
+        bugs = [(tid, t) for tid, t in turns.items() if t[4] == "agent_bug"]
+        assert bugs and all(lo <= t[0] < hi and t[2] == "portfolio" for _, t in bugs)   # only portfolio turns, only inside the window
+        assert not [t for t in turns.values() if t[4] == "agent_bug" and not lo <= t[0] < hi]
+        agents = {(s["tid"], s["sid"]): s for s in sim.spans if s["name"] == "invoke_agent Concierge"}
+        scores = defaultdict(dict)
+        for r in LOGS.get_finished_logs():
+            a = r.log_record.attributes
+            if a.get("gen_ai.evaluation.name") in ("completeness", "relevance", "hallucination") and "gen_ai.operation.name" not in a:
+                scores[(r.log_record.trace_id, r.log_record.span_id)][a["gen_ai.evaluation.name"]] = a["gen_ai.evaluation.score.value"]
+        for tid, turn in bugs:
+            ss = by_trace(sim.spans)[tid]
+            erred = [s for s in ss if s["err"]]
+            assert len(erred) == 1 and erred[0]["name"] == "execute_event_loop_cycle" and erred[0]["svc"] == "portfolio-specialist"   # recorded once, where it happened
+            assert sim.exceptions[(tid, erred[0]["sid"])] == 1
+            stack = sim.stacktraces[(tid, erred[0]["sid"])][0]
+            assert stack.startswith(erred[0]["a"]["error.type"] + ":") and "\n    at " in stack
+            tool = next(s for s in ss if s["name"] == "execute_tool get_portfolio_breakdown")
+            assert not tool["err"] and tool["end"] <= erred[0]["end"]   # the bug is in the code after the tool returned
+            for name in ("invoke_agent PortfolioSpecialist", "invoke_agent Concierge"):   # both agents answer, neither is in error
+                assert "gen_ai.output.messages" in next(s for s in ss if s["name"] == name)["a"]
+            assert {s["a"]["app.scenario"] for s in ss if "app.scenario" in s["a"]} == {"agent_bug"}
+            assert not next(s for s in ss if s["pid"] is None)["err"] and turn[6]
+            conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
+            sc = scores[(tid, conc["sid"])]
+            assert sc["completeness"] <= .2 and sc["hallucination"] == 0
+
+    def test_the_story_has_an_agent_bug_beat_and_a_run_without_story_never_has_one(self):
+        assert any(b.agent_bug for b in beats.STORY)
+        assert "agent_bug" not in {o for o, _ in catalog.OUTCOMES}
+
+
 @pytest.fixture(scope="module")
 def story_sim():
     """Three days with the runaway beat on (the normal traffic is light, to keep the run short)."""
     beats.ACTIVE[:] = [beats.Beat("runaway", START, START + 3 * 24 * 60 * MIN, runaway=(5, 8))]
     try:
-        return build(seed=9, hours=72, per_day=30)
+        return build(seed=10, hours=72, per_day=30)
     finally:
         beats.ACTIVE[:] = []
 
@@ -369,6 +422,7 @@ class TestRunawayValuation:
             assert sum(s["name"] == "execute_event_loop_cycle" and s["err"] for s in ss) == 1   # only the specialist's last cycle; the Concierge's cycles are fine
             assert [s["name"] for s in ss if s["err"]].count("POST") == 1 and set(erred.values()) == {catalog.OVERFLOW_ERROR, "400"}  # only the provider's HTTP 400 besides
             assert not any(s["a"].get("error.type") == "ToolTimeoutError" for s in ss)
+            assert "gen_ai.output.messages" in next(s for s in ss if s["name"] == "invoke_agent PortfolioSpecialist")["a"]   # it fails, and says so
             assert c["turns"][c["runaway"]["turn"]][4] == catalog.RUNAWAY_OUTCOME and all(s["a"]["app.scenario"] == "context_overflow" for s in ss if "app.scenario" in s["a"])
             # the Concierge, the API and the app do not fail: the Concierge has an answer, made after the ask_ tool ended
             conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
@@ -444,7 +498,7 @@ class TestRunawayValuation:
             op = s["a"].get("gen_ai.operation.name")
             if s["name"].startswith("invoke_agent"):
                 assert s["a"]["gen_ai.system_instructions"] and s["a"]["gen_ai.input.messages"]
-                assert "gen_ai.output.messages" in s["a"] or s["err"] or s["a"]["app.scenario"] == "timeout"   # a failed timeout has no answer yet
+                assert "gen_ai.output.messages" in s["a"] or s["a"]["app.scenario"] == "client_abandoned"   # only the client hang-up has no answer
                 cycles = kids[(s["tid"], s["sid"])]
                 assert cycles and {c["name"] for c in cycles} == {"execute_event_loop_cycle"}   # an agent's children are its cycles only
                 assert s["a"]["agent.loop.cycles"] == len(cycles)
@@ -550,7 +604,7 @@ class TestSchedule:
         end = START + 6 * 60 * MIN
         starts = schedule(START, end, 400)
         assert starts == sorted(starts)
-        assert START <= starts[0] and starts[-1] < end - 5 * MIN  # 15 min margin minus up to 10 min of jitter inside a slot
+        assert START <= starts[0] and starts[-1] < end - 10 * MIN  # 20 min margin (15 min for the conversation, 5 for a DB query that outlives a timeout) minus up to 10 min of jitter inside a slot
 
 
 class TestScript:

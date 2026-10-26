@@ -1,4 +1,4 @@
-"""Offline checks on generated spans and log records (rules R1-R8, OBJECTIVES.md O3). Run before anything is sent."""
+"""Offline checks on generated spans and log records (rules R1-R9, OBJECTIVES.md O3). Run before anything is sent."""
 import json
 from collections import defaultdict
 from opentelemetry.trace import StatusCode
@@ -20,6 +20,16 @@ def norm_span(s):
 def norm_log(r):
     r = getattr(r, "log_record", r)
     return {"a": dict(r.attributes), "body": r.body}
+
+
+def hangup(s):
+    """The one agent run that may end without an answer: the one the client gave up on (the user cancelled the request)."""
+    return s["a"].get("app.scenario") == "client_abandoned"
+
+
+def outlives(s):
+    """The one span that may end after its parent: the DB query of a tool call that was cancelled at its time limit."""
+    return bool(s["a"].get("app.outlived_cancelled_parent")) and "db.system.name" in s["a"]
 
 
 def validate(spans, logs, lo, hi):
@@ -45,7 +55,7 @@ def validate(spans, logs, lo, hi):
                 par = by.get(s["pid"])
                 if par is None:
                     errs.append(f"R2 {s['name']}: parent missing")
-                elif s["start"] < par["start"] or s["end"] > par["end"] + (ms(HANGUP_MS) if par["pid"] is None and s.get("kind") == "SERVER" else 0):
+                elif s["start"] < par["start"] or (s["end"] > par["end"] + (ms(HANGUP_MS) if par["pid"] is None and s.get("kind") == "SERVER" else 0) and not outlives(s)):
                     errs.append(f"R2 {s['name']} is outside parent {par['name']}")
             else:
                 roots[tid] = s
@@ -62,6 +72,8 @@ def validate(spans, logs, lo, hi):
                     errs.append(f"R3 {s['name']} ends >50 ms after its last child")
                 if root and min(s["end"], root["end"]) - s["start"] > root["end"] - root["start"]:  # a hang-up overhang is R2's business
                     errs.append(f"R3 {s['name']} is longer than its root span")
+                if "gen_ai.output.messages" not in s["a"] and not hangup(s):
+                    errs.append(f"R9 {s['name']} has no answer (gen_ai.output.messages)")
                 agents[s["a"].get("gen_ai.agent.name")].append(s)
             if s["name"].startswith("execute_tool") and s["a"].get("error.type") == "ToolTimeoutError" and \
                     not s["a"]["gen_ai.tool.name"].startswith("ask_"):

@@ -1,4 +1,4 @@
-"""The offline span checker (rules R1-R8, OBJECTIVES.md O3).
+"""The offline span checker (rules R1-R9, OBJECTIVES.md O3).
 
 Each rule gets a minimal valid trace, then one deliberate break, and the values on both sides of its limit.
 Spans are the plain dicts that concierge.validate.norm_span produces (times in ns).
@@ -13,6 +13,8 @@ HOUR = 60 * MIN
 
 
 def span(sid, name, start_ms, end_ms, parent=None, tid=1, svc="svc", err=False, **attrs):
+    if name.startswith("invoke_agent"):
+        attrs.setdefault("gen_ai.output.messages", "[]")   # an agent run answers; R9 tests remove it
     return {"tid": tid, "sid": sid, "pid": parent, "name": name, "svc": svc, "err": err, "a": attrs,
             "start": None if start_ms is None else start_ms * MS, "end": None if end_ms is None else end_ms * MS}
 
@@ -62,6 +64,16 @@ class TestR2ParentChild:
     def test_child_ends_after_parent(self):
         t = good_trace(); t[3]["end"] = t[2]["end"] + 1
         assert "R2" in rules(t)
+
+    def test_only_a_tagged_db_span_may_outlive_its_parent(self):
+        def trace(**attrs):
+            t = good_trace()
+            t.append(span(110, "SELECT holdings", 30, t[1]["end"] // MS + 120_000, 101, **attrs))   # child of POST /chat, ends two minutes after it
+            return t
+        db = {"db.system.name": "postgresql", "app.outlived_cancelled_parent": True}
+        assert rules(trace(**db), hi=HOUR) == []
+        assert rules(trace(**{"db.system.name": "postgresql"})) == ["R2"]          # a DB span without the tag
+        assert rules(trace(**{"app.outlived_cancelled_parent": True})) == ["R2"]   # the tag on a span that is not a DB span
 
     def test_missing_parent(self):
         t = good_trace(); t[1]["pid"] = 999
@@ -165,6 +177,25 @@ class TestR6ConversationGaps:
 
     def test_a_different_conversation_id_starts_fresh(self):
         assert rules(self.two_turns(30 * 60 * 1000, conv2="c2")) == []
+
+
+class TestR9EveryAgentAnswers:
+    def agent(self, **attrs):
+        t = good_trace()
+        t[2]["a"] = {**{k: v for k, v in t[2]["a"].items() if k != "gen_ai.output.messages"}, **attrs}
+        return t
+
+    def test_agent_run_with_an_answer_passes(self):
+        assert rules(good_trace()) == []
+
+    def test_agent_run_without_an_answer_is_flagged_even_when_it_failed(self):
+        assert rules(self.agent()) == ["R9"]
+        t = self.agent(**{"error.type": "ToolTimeoutError"}); t[2]["err"] = True
+        assert rules(t) == ["R9"]
+
+    def test_only_the_run_the_client_gave_up_on_may_have_no_answer(self):
+        assert rules(self.agent(**{"app.scenario": "client_abandoned"})) == []
+        assert rules(self.agent(**{"app.scenario": "timeout"})) == ["R9"]
 
 
 class TestR7R8Logs:

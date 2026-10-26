@@ -6,7 +6,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import CHIPS, FLOWS, OUTCOMES, RUNAWAY_FLOW, RUNAWAY_OUTCOME, STEP_INTENT
+from .catalog import AGENT_BUG_OUTCOME, AGENT_BUG_TOOL, CHIPS, FLOWS, OUTCOMES, RUNAWAY_FLOW, RUNAWAY_OUTCOME, STEP_INTENT
 from .customers import app_version
 from .evals import emit_evals
 from .runtime import INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
@@ -65,7 +65,9 @@ def build_conv(c, t_start, runaway=False):
             o = R.choices(list(w), list(w.values()))[0]
             p_to = beats.tool_timeout(t, plan["tool"])
             if p_to and o == "ok" and R.random() < p_to:
-                o = "tool_timeout_failed" if R.random() < .4 else "tool_timeout_recovered"
+                o = "tool_timeout_recovered"
+            if o == "ok" and plan["tool"] == AGENT_BUG_TOOL and (p_bug := beats.agent_bug(t)) and R.random() < p_bug:
+                o = AGENT_BUG_OUTCOME
             if o.startswith("tool_timeout") and not plan["tool"]:
                 o = "ok"  # a timeout needs a tool call
             if runaway and "runaway" not in conv and o == "abandoned":

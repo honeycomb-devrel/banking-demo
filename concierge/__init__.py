@@ -11,7 +11,7 @@ one trace, conversations tie traces together with gen_ai.conversation.id:
                                        SELECT/UPDATE <table>      DB span
   concierge-evals            gen_ai.evaluation.result log records, a few seconds after the invoke_agent they score
 
-Everything is built in memory first and checked by validate.validate() (rules R1-R8, see OBJECTIVES.md O3).
+Everything is built in memory first and checked by validate.validate() (rules R1-R9, see OBJECTIVES.md O3).
 Nothing is sent without --env-name and no --dry-run.
 
 Usage (from the repo root):

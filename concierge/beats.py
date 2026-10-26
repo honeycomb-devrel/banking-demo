@@ -1,7 +1,7 @@
 """Story beats: time windows in which traffic, outcomes, latency or eval scores deviate from the normal baseline.
 
 `ACTIVE` is empty by default, so a run without `--story` is plain baseline traffic. `STORY` is the two-week story used for the
-demo backfill: the month 2026-08-21 .. 2026-09-22 and the two weeks 2026-09-22 .. 2026-10-06. Every beat is gated by its time window. Multipliers apply to the baseline; fields marked absolute replace it.
+demo backfill: the month 2026-08-21 .. 2026-09-22 and the two weeks 2026-09-22 .. 2026-10-06 and the week 2026-10-13 .. 10-20. Every beat is gated by its time window. Multipliers apply to the baseline; fields marked absolute replace it.
 """
 from dataclasses import dataclass, field
 
@@ -22,6 +22,7 @@ class Beat:
     chat_slow: float = 1.0                                # model call latency
     hallucination: float = None                           # chance a direct answer is scored as unsupported (absolute)
     runaway: tuple = None                                 # (min, max) runaway valuation conversations per 24 h inside the window
+    agent_bug: float = 0.0                                # probability that a get_portfolio_breakdown turn hits an unhandled exception in PortfolioSpecialist (absolute)
 
 
 def B(name, start, end, **kw): return Beat(name, parse_utc(start), parse_utc(end), **kw)
@@ -74,6 +75,8 @@ STORY = [
     B("prompt change lowers answer quality", "2026-10-17T14:00Z", "2026-10-19T13:00Z", hallucination=.4),
     B("market sell-off at the open", "2026-10-19T13:30Z", "2026-10-19T16:30Z",
       volume=2.4, flows={"portfolio": 2.5, "rebalance": 3, "trades": 1.5}),
+    # a portfolio-specialist release (17:00Z, 1 p.m. Eastern) totals positions wrongly for some customers until it is rolled back at the end of the demo week
+    B("portfolio specialist release with a totals bug", "2026-10-19T17:00Z", "2026-10-20T04:00Z", agent_bug=.1),
 ]
 
 
@@ -108,6 +111,11 @@ def outcome_weights(t, version, base):
 def tool_timeout(t, tool):
     """Chance that a call to `tool` times out at time t, on top of the baseline outcomes."""
     return max((b.tool_timeout.get(tool, 0) for b in _at(t)), default=0)
+
+
+def agent_bug(t):
+    """Chance that a portfolio turn at time t fails on a bug in the PortfolioSpecialist code (not in a dependency), on top of the baseline outcomes."""
+    return max((b.agent_bug for b in _at(t)), default=0)
 
 
 def tool_slow(t, tool):
