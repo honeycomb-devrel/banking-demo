@@ -65,6 +65,16 @@ class TestR2ParentChild:
         t = good_trace(); t[3]["end"] = t[2]["end"] + 1
         assert "R2" in rules(t)
 
+    def test_only_a_tagged_db_span_may_outlive_its_parent(self):
+        def trace(**attrs):
+            t = good_trace()
+            t.append(span(110, "SELECT holdings", 30, t[1]["end"] // MS + 120_000, 101, **attrs))   # child of POST /chat, ends two minutes after it
+            return t
+        db = {"db.system.name": "postgresql", "app.outlived_cancelled_parent": True}
+        assert rules(trace(**db), hi=HOUR) == []
+        assert rules(trace(**{"db.system.name": "postgresql"})) == ["R2"]          # a DB span without the tag
+        assert rules(trace(**{"app.outlived_cancelled_parent": True})) == ["R2"]   # the tag on a span that is not a DB span
+
     def test_missing_parent(self):
         t = good_trace(); t[1]["pid"] = 999
         assert rules(t) == ["R2"]

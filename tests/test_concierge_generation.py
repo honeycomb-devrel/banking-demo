@@ -165,21 +165,42 @@ class TestOutcomes:
         for s in timeouts:
             assert 8000 <= (s["end"] - s["start"]) / MS <= 8025
 
-    def test_a_timeout_is_an_error_only_where_it_was_raised_and_the_agents_still_answer(self, sim):
-        """Tool span, its HTTP call and the backend spans carry the error and one exception event each; no agent, cycle, chat, API span or
-        client root does. Both agents and the client get an answer."""
+    def test_a_timeout_is_one_error_chain_from_the_tool_down_and_the_agents_still_answer(self, sim):
+        """Tool span, its HTTP call and the backend SERVER span (499) carry the error and one exception event each; no agent, cycle, chat, API
+        span or client root does. Both agents and the client get an answer."""
         found = self.spans_of(sim, "tool_timeout_recovered")
         assert found
         for ss, turn in found:
+            by = {s["sid"]: s for s in ss}
             erred = [s for s in ss if s["err"]]
-            assert len(erred) == 4   # tool span, its HTTP call, the backend SERVER span, the DB span
+            tool = next(s for s in erred if s["name"].startswith("execute_tool"))
+            http = next(s for s in ss if s["pid"] == tool["sid"])
+            srv = next(s for s in ss if s["pid"] == http["sid"])
+            assert {s["sid"] for s in erred} == {tool["sid"], http["sid"], srv["sid"]}   # one chain: tool -> HTTP call -> backend
+            assert srv["a"]["http.response.status_code"] == 499 and srv["a"]["error.type"] == "ClientClosedRequest"
             assert all(sim.exceptions[(s["tid"], s["sid"])] == 1 for s in erred)
-            assert sum(sim.exceptions[(s["tid"], s["sid"])] for s in ss) == 4
-            assert sum(s["name"].startswith("execute_tool") for s in erred) == 1
+            assert sum(sim.exceptions[(s["tid"], s["sid"])] for s in ss) == 3
             assert not next(s for s in ss if s["pid"] is None)["err"]
             agents = [s for s in ss if s["name"].startswith("invoke_agent")]
             assert len(agents) == 2 and all("gen_ai.output.messages" in s["a"] for s in agents)
             assert turn[6]   # the client shows an answer
+
+    def test_only_the_database_query_of_a_timeout_outlives_its_parent(self, sim):
+        """The tool is cancelled at 8 s, the query has no statement timeout and ends 2-5 minutes in, untagged by conversation, not as an error."""
+        found = self.spans_of(sim, "tool_timeout_recovered")
+        assert found
+        for ss, _ in found:
+            by = {s["sid"]: s for s in ss}
+            late = [s for s in ss if s["pid"] in by and s["end"] > by[s["pid"]]["end"]]
+            assert len(late) == 1
+            db = late[0]
+            assert db["a"]["app.outlived_cancelled_parent"] is True and db["a"]["db.system.name"] == "postgresql"
+            assert not db["err"] and "gen_ai.conversation.id" not in db["a"]
+            assert 120 <= (db["end"] - db["start"]) / MS / 1000 <= 300
+            assert db["end"] > next(s for s in ss if s["pid"] is None)["end"]
+            assert sum("app.outlived_cancelled_parent" in s["a"] for s in ss) == 1
+        for s in sim.spans:   # no other span of any outcome carries the tag
+            assert ("app.outlived_cancelled_parent" in s["a"]) == (s["a"].get("db.system.name") is not None and s["end"] - s["start"] > 100_000 * MS)
 
     def test_abandoned_turns_are_a_user_cancel_at_a_random_time_and_the_server_ends_after_the_client(self, sim):
         found = self.spans_of(sim, "abandoned")
@@ -274,7 +295,7 @@ def story_sim():
     """Three days with the runaway beat on (the normal traffic is light, to keep the run short)."""
     beats.ACTIVE[:] = [beats.Beat("runaway", START, START + 3 * 24 * 60 * MIN, runaway=(5, 8))]
     try:
-        return build(seed=9, hours=72, per_day=30)
+        return build(seed=10, hours=72, per_day=30)
     finally:
         beats.ACTIVE[:] = []
 
@@ -544,7 +565,7 @@ class TestSchedule:
         end = START + 6 * 60 * MIN
         starts = schedule(START, end, 400)
         assert starts == sorted(starts)
-        assert START <= starts[0] and starts[-1] < end - 5 * MIN  # 15 min margin minus up to 10 min of jitter inside a slot
+        assert START <= starts[0] and starts[-1] < end - 10 * MIN  # 20 min margin (15 min for the conversation, 5 for a DB query that outlives a timeout) minus up to 10 min of jitter inside a slot
 
 
 class TestScript:

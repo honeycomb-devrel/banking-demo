@@ -27,6 +27,11 @@ def hangup(s):
     return s["a"].get("app.scenario") == "client_abandoned"
 
 
+def outlives(s):
+    """The one span that may end after its parent: the DB query of a tool call that was cancelled at its time limit."""
+    return bool(s["a"].get("app.outlived_cancelled_parent")) and "db.system.name" in s["a"]
+
+
 def validate(spans, logs, lo, hi):
     """spans: list of dicts from norm_span. Returns error strings, each starting with its rule id."""
     errs, by_trace = [], defaultdict(list)
@@ -50,7 +55,7 @@ def validate(spans, logs, lo, hi):
                 par = by.get(s["pid"])
                 if par is None:
                     errs.append(f"R2 {s['name']}: parent missing")
-                elif s["start"] < par["start"] or s["end"] > par["end"] + (ms(HANGUP_MS) if par["pid"] is None and s.get("kind") == "SERVER" else 0):
+                elif s["start"] < par["start"] or (s["end"] > par["end"] + (ms(HANGUP_MS) if par["pid"] is None and s.get("kind") == "SERVER" else 0) and not outlives(s)):
                     errs.append(f"R2 {s['name']} is outside parent {par['name']}")
             else:
                 roots[tid] = s

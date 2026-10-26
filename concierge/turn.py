@@ -4,7 +4,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import ABANDON_MS, AGENTS, CONTEXT_LIMIT_TOKENS, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import ABANDON_MS, AGENTS, CONTEXT_LIMIT_TOKENS, DB_OUTLIVE_S, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
 
@@ -283,13 +283,15 @@ class Turn:
         http = start(tracer(sname), method, CLIENT, tool_sp, s + o(.5), {"http.request.method": method, "http.route": route_, "server.address": svc})
         srv = start(tracer(svc), f"{method} {route_}", SERVER, http, s + o(1), {"http.request.method": method, "http.route": route_,
                                                                                 "app.customer.id": self.conv["cust"]["id"], **p["srv"]})
-        srv_e = e - (o(6) if timeout else o(1.5))
+        srv_e = e - (o(1) if timeout else o(1.5))
         db_e = srv_e - o(1)
         db_attrs = {"db.system.name": "postgresql", "db.operation.name": op, "db.collection.name": table, "db.query.text": stmt}
         if timeout:
-            leaf(tracer(svc), f"{op} {table}", CLIENT, srv, srv.start_time + o(.5), db_e, db_attrs, "statement canceled: query exceeded the tool time limit", "QueryCanceled")
-            srv.set_attribute("http.response.status_code", 503)
-            end(srv, srv_e, "dependency too slow: database statement canceled", "DependencyTimeout")
+            # the handler sees the caller hang up and ends with 499; the query has no statement timeout, so it runs on and ends minutes later, not as an error
+            db_s = srv.start_time + o(.5)
+            leaf(tracer(svc), f"{op} {table}", CLIENT, srv, db_s, db_s + ms(R.uniform(*DB_OUTLIVE_S) * 1000), {**db_attrs, "app.outlived_cancelled_parent": True})
+            srv.set_attribute("http.response.status_code", 499)
+            end(srv, srv_e, "client closed request", "ClientClosedRequest")
             end(http, e - o(.2), "no response within tool limit", "ToolTimeoutError")
             msg = f"ToolTimeoutError: tool {p['tool']} did not finish within {TOOL_LIMIT_MS} ms"
             tool_sp.set_attribute("gen_ai.tool.call.arguments", jd(p["args"]))
