@@ -122,7 +122,6 @@ class Turn:
         net = lambda: ms(R.uniform(15, 70) if conn == "wifi" else R.uniform(40, 180))
         has_tool = bool(p["tool"])
         abandoned = outcome == "abandoned"
-        failed = outcome == "tool_timeout_failed" and has_tool
         timeout = outcome.startswith("tool_timeout") and has_tool
         runaway = outcome == RUNAWAY_OUTCOME
         keys = ["conc1"] + (["spec1"] if p["agent"] else []) + (["spec2"] if has_tool else []) + (["conc2"] if p["agent"] else [])
@@ -146,9 +145,8 @@ class Turn:
         hist = conv["hist"]
         user = msg_user(p["user"])
         conc_over = 960
-        err = spec_err = None  # (message, type) once an error is travelling up; spec_err: a specialist failure the Concierge recovers from
+        spec_err = None  # (message, type) of a specialist failure the Concierge recovers from
         answer = p["final_answer"]
-        spans_up = [conc]  # error/ends propagate: innermost ... outermost, each ended just after its child
 
         if not p["agent"]:
             t = self.chat(orch, "Concierge", conc, t, hist + [user], out_of(msg_asst(answer), "end_turn"), "end_turn", conc_over,
@@ -169,14 +167,15 @@ class Turn:
                 spec = start(tracer(sname), f"invoke_agent {aname}", INTERNAL, ask, t, {
                     **self.base, "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": aname, "gen_ai.request.model": MODEL,
                     "gen_ai.input.messages": jd([msg_user(p["question"])]), "gen_ai.system_instructions": jd([{"type": "text", "content": SYSTEM[aname]}])})
-                spans_up = [spec, ask, conc]
                 spec_over = 620
                 if not has_tool:
                     t = self.chat(sname, aname, spec, t, [msg_user(p["question"])], out_of(msg_asst(p["spec_answer"]), "end_turn"),
                                   "end_turn", spec_over, rl_key == "spec1", slow=slow_chat)
                 elif runaway:
                     t, spec_err = self.runaway(sname, aname, spec, t, spec_over)
-                    if spec_err:  # the specialist failed and says nothing; its parent, the Concierge, handles the failure and still answers
+                    if spec_err:  # the specialist failed and says so in its answer; its parent, the Concierge, handles the failure and still answers
+                        spec.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(
+                            f"I couldn't finish valuing your {len(p['holdings'])} holdings: the conversation grew past the model's context window."), "end_turn")))
                         t = self.finish(spec, t + ms(R.uniform(1, 3)), *spec_err)
                         t = end(ask, t + ms(R.uniform(1, 3)), *spec_err)
                         answer = p["final_answer"] = R.choice(RECOVERY).format(first=conv["cust"]["first"], n=len(p["holdings"]))
@@ -188,16 +187,13 @@ class Turn:
                     t = self.chat(sname, aname, spec, t, [msg_user(p["question"])], out_of(tcall, "tool_use"), "tool_use", spec_over, rl_key == "spec1")
                     t += ms(1)
                     t, terr = self.tool(sname, aname, spec, t, tcall_id, timeout)
-                    if terr and failed:
-                        err = terr
-                    else:
-                        result = terr[0] if terr else p["result"]
-                        sa = p["spec_answer"] if not terr else f"Sorry, I couldn't {p['what']} just now. The request timed out, so please try again in a moment."
-                        answer = p["final_answer"] if not terr else f"Sorry, I couldn't {p['what']} right now. Please try again in a moment."
-                        p["spec_answer"], p["final_answer"] = sa, answer
-                        t = self.chat(sname, aname, spec, t, [msg_user(p["question"]), tcall, msg_resp(tcall_id, result)],
-                                      out_of(msg_asst(sa), "end_turn"), "end_turn", spec_over, rl_key == "spec2")
-                if not err and not spec_err:
+                    result = terr[0] if terr else p["result"]  # a timeout is the tool result; the specialist says so in its answer
+                    sa = p["spec_answer"] if not terr else f"Sorry, I couldn't {p['what']} just now. The request timed out, so please try again in a moment."
+                    answer = p["final_answer"] if not terr else f"Sorry, I couldn't {p['what']} right now. Please try again in a moment."
+                    p["spec_answer"], p["final_answer"] = sa, answer
+                    t = self.chat(sname, aname, spec, t, [msg_user(p["question"]), tcall, msg_resp(tcall_id, result)],
+                                  out_of(msg_asst(sa), "end_turn"), "end_turn", spec_over, rl_key == "spec2")
+                if not spec_err:
                     spec.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(p["spec_answer"]), "end_turn")))
                     ask.set_attributes({"gen_ai.tool.call.result": p["spec_answer"]})
                     t = self.finish(spec, t); end(ask, t)
@@ -211,20 +207,16 @@ class Turn:
             cerr = ("Canceled", "java.io.IOException")
             e = self.cancel_at
         else:
-            if err:  # the failure is recorded where it was raised (the tool chain); the agents above it end without an error
-                for sp in spans_up:
-                    t = self.finish(sp, t + ms(R.uniform(1, 3)))
-            else:
-                conc.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(answer), "end_turn")))
-                t = self.finish(conc, t + ms(R.uniform(1, 3)))
+            conc.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(answer), "end_turn")))
+            t = self.finish(conc, t + ms(R.uniform(1, 3)))
             t += ms(R.uniform(1, 4))
-            end(api, t, *(("Backend reported an error", err[1]) if err else ()))
+            end(api, t)
             e = t + net() + ms(R.uniform(15, 60))
-            cerr = (f'Backend reported an error: {{"message":"Something went wrong…","type":"{err[1]}"}}', "java.io.IOException") if err else None
+            cerr = None
         if cerr:
             cli.set_attribute("error.type", cerr[1])
             cli.set_status(Status(StatusCode.ERROR, cerr[0]))
-            cli.add_event("exception", {"exception.type": "java.io.IOException" if err else cerr[1], "exception.message": cerr[0]}, timestamp=e)
+            cli.add_event("exception", {"exception.type": cerr[1], "exception.message": cerr[0]}, timestamp=e)
             log(lg_cli, e, "chat request failed: IOException", SeverityNumber.ERROR, {"app.screen.name": "MainActivity"}, cli)
         else:
             cli.set_attribute("http.response.status_code", 200)

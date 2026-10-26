@@ -86,8 +86,7 @@ STEP_INTENT = {"portfolio": "portfolio", "trades_list": "pending trades", "trade
                "transfer_confirm": "confirm transfer", "rb_start": "rebalance", "rb_risk": "rebalance: risk",
                "rb_horizon": "rebalance: horizon", "rb_leave": "rebalance: leave", "rb_confirm": "rebalance: confirm",
                "general": "free question", "valuation": "asset valuations"}
-OUTCOMES = [("ok", .86), ("slow_but_ok", .06), ("provider_429_retry", .03), ("tool_timeout_recovered", .02),
-            ("tool_timeout_failed", .02), ("abandoned", .01)]
+OUTCOMES = [("ok", .86), ("slow_but_ok", .06), ("provider_429_retry", .03), ("tool_timeout_recovered", .04), ("abandoned", .01)]
 GENERAL_Q = [("What is my dividend income this year?", "I can't see dividend history in this chat yet. Your brokerage statement lists dividends by month, and I can show your holdings if that helps."),
              ("How do index funds work?", "An index fund holds the same stocks as a market index, so you own a small slice of the whole market at a low fee. It rarely beats the market, but it rarely lags by much either."),
              ("What's the difference between a Roth and a traditional IRA?", "A traditional IRA may give you a tax deduction now and taxes you on withdrawal. A Roth takes after-tax money now and withdrawals in retirement are generally tax free."),

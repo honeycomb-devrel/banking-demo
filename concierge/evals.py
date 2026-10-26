@@ -17,8 +17,6 @@ def emit_evals(turn):
     ok = lambda lo, hi: round(R.uniform(lo, hi), 2)
     if o == RUNAWAY_OUTCOME:  # the Concierge answered, but not with the valuations
         comp, rel, hal = ok(.1, .3), ok(.8, .95), 0.0
-    elif o == "tool_timeout_failed" and p["tool"]:
-        comp, rel, hal = ok(0, .2), ok(.8, .95), 0.0
     elif o == "tool_timeout_recovered" and p["tool"]:
         comp, rel, hal = ok(.3, .5), ok(.8, .95), 0.0
     else:

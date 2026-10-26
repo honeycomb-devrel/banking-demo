@@ -65,7 +65,7 @@ def build_conv(c, t_start, runaway=False):
             o = R.choices(list(w), list(w.values()))[0]
             p_to = beats.tool_timeout(t, plan["tool"])
             if p_to and o == "ok" and R.random() < p_to:
-                o = "tool_timeout_failed" if R.random() < .4 else "tool_timeout_recovered"
+                o = "tool_timeout_recovered"
             if o.startswith("tool_timeout") and not plan["tool"]:
                 o = "ok"  # a timeout needs a tool call
             if runaway and "runaway" not in conv and o == "abandoned":
