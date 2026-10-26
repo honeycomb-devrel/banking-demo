@@ -3,7 +3,10 @@
 
 PROVIDER, MODEL = "anthropic", "claude-haiku-4-5-20251001"
 BACKEND_VERSION = "0.1.0-demo"
-TOOL_LIMIT_MS, APP_TIMEOUT_MS = 8000, 30000
+TOOL_LIMIT_MS = 8000
+# The app reads a streamed answer, so its OkHttp read timeout is the longest gap between chunks, not a deadline for the whole answer. It is longer than
+# the slowest inference (about 50 s). A user who gives up cancels the call at a random time in ABANDON_MS, always before the timeout.
+APP_TIMEOUT_MS, ABANDON_MS = 5 * 60_000, (60_000, 240_000)
 # Runaway valuation scenario. 200,000 tokens is the context window of the model. One single-asset valuation result is 2,200-4,600 tokens
 # (200-420 days of closes), so even the smallest portfolio (100 assets, at least 220,000 tokens of results) is over the window: the specialist
 # overflows it after 44-90 assets, 6-11 model calls of 10 tool calls each. Every call sends the whole history again, so the tokens summed over

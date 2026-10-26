@@ -4,7 +4,7 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import AGENTS, APP_TIMEOUT_MS, CONTEXT_LIMIT_TOKENS, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .catalog import ABANDON_MS, AGENTS, CONTEXT_LIMIT_TOKENS, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
 
@@ -40,10 +40,13 @@ def recorded(msgs, cap=MAX_RECORDED_CHARS):
 class Turn:
     def __init__(self, cx, conv, plan, outcome, t0):
         self.cx, self.conv, self.plan, self.outcome, self.t0 = cx, conv, plan, outcome, t0
-        self.cutoff = t0 + ms(APP_TIMEOUT_MS)
+        # a user cancel: the client root ends at cancel_at; the server notices 20-190 ms later, when the hung model call is aborted
+        self.cancel_at = t0 + ms(R.uniform(*ABANDON_MS)) if outcome == "abandoned" else None
+        self.abort_at = self.cancel_at + ms(R.uniform(20, 190)) if outcome == "abandoned" else None
         self.base = {"gen_ai.conversation.id": conv["id"], "gen_ai.provider.name": PROVIDER,
                      "app.customer.id": conv["cust"]["id"],
-                     "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME else "normal"}
+                     "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME
+                     else "client_abandoned" if outcome == "abandoned" else "normal"}
         self.chats = 0
         self.open, self.loops = {}, {}  # id(agent span) -> its open cycle; id(agent span) -> [cycles, tool calls]
 
@@ -61,7 +64,7 @@ class Turn:
              "gen_ai.response.model": MODEL, "gen_ai.request.stream": True, "gen_ai.input.messages": jd(msgs_in)}
         sp = start(tr, f"chat {MODEL}", CLIENT, parent, s, a)
         if stall:
-            e = end(sp, self.cutoff - ms(8), "request aborted by caller", "AbortError")
+            e = end(sp, self.abort_at, "request aborted by caller", "AbortError")
             return e
         t = s
         if fail:  # the provider rejects the request before it generates anything: no output, but the input was counted
@@ -201,12 +204,11 @@ class Turn:
                                   out_of(msg_asst(answer), "end_turn"), "end_turn", conc_over, rl_key == "conc2")
         # close the chain
         if abandoned:
-            e = self.cutoff - ms(6)
-            self.finish(conc, e - ms(1), "request cancelled by client", "CancelledError")
-            e = self.cutoff - ms(4)
-            end(api, e, "client closed request", "ClientClosedRequest")
-            cerr = ("timeout", "java.net.SocketTimeoutException")
-            e = self.cutoff
+            # the client root ends first; the server spans end after it, innermost first
+            t = self.finish(conc, self.abort_at, "request cancelled by client", "CancelledError")
+            end(api, t + ms(R.uniform(1, 3)), "client closed request", "ClientClosedRequest")
+            cerr = ("Canceled", "java.io.IOException")
+            e = self.cancel_at
         else:
             if err:  # error from the tool bubbles up through the specialist, the ask_ tool, the Concierge
                 for sp in spans_up:

@@ -7,12 +7,14 @@ from common.timeutil import MIN
 from .catalog import TOOL_LIMIT_MS
 from .runtime import LOGS, MS, SPANS, ms
 
+HANGUP_MS = 1000  # a server span under the client root may end this long after the root: the client hung up and the server found out later
+
 
 def norm_span(s):
     ctx = s.get_span_context()
     return {"tid": ctx.trace_id, "sid": ctx.span_id, "pid": s.parent.span_id if s.parent else None, "name": s.name,
             "svc": s.resource.attributes["service.name"], "start": s.start_time, "end": s.end_time,
-            "a": dict(s.attributes), "err": s.status.status_code == StatusCode.ERROR}
+            "kind": s.kind.name, "a": dict(s.attributes), "err": s.status.status_code == StatusCode.ERROR}
 
 
 def norm_log(r):
@@ -43,7 +45,7 @@ def validate(spans, logs, lo, hi):
                 par = by.get(s["pid"])
                 if par is None:
                     errs.append(f"R2 {s['name']}: parent missing")
-                elif s["start"] < par["start"] or s["end"] > par["end"]:
+                elif s["start"] < par["start"] or s["end"] > par["end"] + (ms(HANGUP_MS) if par["pid"] is None and s.get("kind") == "SERVER" else 0):
                     errs.append(f"R2 {s['name']} is outside parent {par['name']}")
             else:
                 roots[tid] = s
@@ -58,7 +60,7 @@ def validate(spans, logs, lo, hi):
                 ks = kids[s["sid"]]
                 if ks and s["end"] - max(k["end"] for k in ks) > ms(50):
                     errs.append(f"R3 {s['name']} ends >50 ms after its last child")
-                if root and s["end"] - s["start"] > root["end"] - root["start"]:
+                if root and min(s["end"], root["end"]) - s["start"] > root["end"] - root["start"]:  # a hang-up overhang is R2's business
                     errs.append(f"R3 {s['name']} is longer than its root span")
                 agents[s["a"].get("gen_ai.agent.name")].append(s)
             if s["name"].startswith("execute_tool") and s["a"].get("error.type") == "ToolTimeoutError" and \
