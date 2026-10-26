@@ -211,9 +211,9 @@ class Turn:
             cerr = ("Canceled", "java.io.IOException")
             e = self.cancel_at
         else:
-            if err:  # error from the tool bubbles up through the specialist, the ask_ tool, the Concierge
+            if err:  # the failure is recorded where it was raised (the tool chain); the agents above it end without an error
                 for sp in spans_up:
-                    t = self.finish(sp, t + ms(R.uniform(1, 3)), err[0], err[1])
+                    t = self.finish(sp, t + ms(R.uniform(1, 3)))
             else:
                 conc.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(answer), "end_turn")))
                 t = self.finish(conc, t + ms(R.uniform(1, 3)))

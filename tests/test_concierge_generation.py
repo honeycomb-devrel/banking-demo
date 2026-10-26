@@ -7,7 +7,7 @@ import pytest
 from common.timeutil import MIN, parse_utc
 from concierge import beats, catalog
 from concierge.customers import alloc, app_version, holdings, make_customers
-from concierge.runtime import LOGS, MS, R
+from concierge.runtime import LOGS, MS, R, SPANS
 from concierge.script import plan_for
 from concierge.traffic import generate, schedule
 from concierge.validate import collect, validate
@@ -20,7 +20,11 @@ def build(seed, hours=6, per_day=400, min_turns=0):
     convs = generate(START, end, per_day, seed, min_turns=min_turns)
     spans, logs = collect()
     raw_logs = [r.log_record for r in LOGS.get_finished_logs()]
-    return types.SimpleNamespace(convs=convs, spans=spans, logs=logs, raw_logs=raw_logs, lo=START, hi=end)
+    exceptions = defaultdict(int)  # (trace id, span id) -> number of exception events
+    for s in SPANS.get_finished_spans():
+        ctx = s.get_span_context()
+        exceptions[(ctx.trace_id, ctx.span_id)] = sum(e.name == "exception" for e in s.events)
+    return types.SimpleNamespace(convs=convs, spans=spans, logs=logs, raw_logs=raw_logs, exceptions=exceptions, lo=START, hi=end)
 
 
 @pytest.fixture(scope="module")
@@ -160,6 +164,18 @@ class TestOutcomes:
         assert len(timeouts) >= 10
         for s in timeouts:
             assert 8000 <= (s["end"] - s["start"]) / MS <= 8025
+
+    def test_a_timeout_is_an_error_only_where_it_was_raised(self, sim):
+        """Tool span, its HTTP call and the backend spans carry the error and one exception event each; no agent, cycle or chat does."""
+        found = self.spans_of(sim, "tool_timeout_failed") + self.spans_of(sim, "tool_timeout_recovered")
+        assert found
+        for ss, _ in found:
+            erred = [s for s in ss if s["err"]]
+            assert all(sim.exceptions[(s["tid"], s["sid"])] == 1 for s in erred)
+            assert sum(sim.exceptions[(s["tid"], s["sid"])] for s in ss) == len(erred)
+            tool_chain = [s for s in erred if s["pid"] is not None and s["name"] != "POST /chat"]   # the client root and the API span report the HTTP failure
+            assert len(tool_chain) == 4   # tool span, its HTTP call, the backend SERVER span, the DB span
+            assert not any(s["a"].get("gen_ai.operation.name") in ("invoke_agent", "chat", "execute_event_loop_cycle") for s in erred)
 
     def test_failed_timeout_reaches_the_client_and_recovered_one_does_not(self, sim):
         failed = [ss for ss, t in self.spans_of(sim, "tool_timeout_failed") if any(s["a"].get("gen_ai.tool.name") and s["err"] for s in ss)]
@@ -428,7 +444,7 @@ class TestRunawayValuation:
             op = s["a"].get("gen_ai.operation.name")
             if s["name"].startswith("invoke_agent"):
                 assert s["a"]["gen_ai.system_instructions"] and s["a"]["gen_ai.input.messages"]
-                assert "gen_ai.output.messages" in s["a"] or s["err"]
+                assert "gen_ai.output.messages" in s["a"] or s["err"] or s["a"]["app.scenario"] == "timeout"   # a failed timeout has no answer yet
                 cycles = kids[(s["tid"], s["sid"])]
                 assert cycles and {c["name"] for c in cycles} == {"execute_event_loop_cycle"}   # an agent's children are its cycles only
                 assert s["a"]["agent.loop.cycles"] == len(cycles)
