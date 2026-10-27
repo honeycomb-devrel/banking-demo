@@ -36,6 +36,15 @@ def card_with(program_stand_in, node="gw-mc-02"):
     return next(c for c in m.CARDS if c["_route"][5] == node and c["program.stand_in_enabled"] is program_stand_in)
 
 
+def test_pick_follows_the_weights_also_when_they_do_not_add_up_to_one():
+    m.rng.seed(7)
+    options = [("a", .20), ("b", .25), ("c", .30)]   # the weights of PLATFORMS[1:]: they add up to .75
+    n = 60_000
+    drawn = [m.pick(options)[0] for _ in range(n)]
+    for name, share in (("a", .20 / .75), ("b", .25 / .75), ("c", .30 / .75)):
+        assert abs(drawn.count(name) / n - share) < .01
+
+
 class TestNormalTraffic:
     @pytest.fixture
     def normal(self, exporter):

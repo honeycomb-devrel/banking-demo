@@ -64,7 +64,8 @@ def ln(median, sigma): return median * math.exp(rng.gauss(0, sigma))
 
 
 def pick(options, w=1):
-    r, acc = rng.random(), 0
+    """One option at random. The weights are at option[w]; they need not add up to 1 (pick(PLATFORMS[1:], 2) adds up to .75)."""
+    r, acc = rng.random() * sum(o[w] for o in options), 0
     for o in options:
         acc += o[w]
         if r < acc: return o
