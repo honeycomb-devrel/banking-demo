@@ -20,7 +20,7 @@ def schedule(start, endt, per_day):
     et, hw, out, slot = ZoneInfo("America/New_York"), hour_weights(), [], 10 * MIN
     day_f = {}
     t = start
-    while t < endt - 15 * MIN - DB_OUTLIVE_S[1] * 10**9:  # leave room for the last conversation to finish, and for a DB query that outlives a timed-out tool
+    while t + slot <= endt - 15 * MIN - DB_OUTLIVE_S[1] * 10**9:  # a conversation starts up to one slot after t; leave room for it to finish, and for a DB query that outlives a timed-out tool
         local = dt.datetime.fromtimestamp(t / 1e9, et)
         key = local.date()
         if key not in day_f:

@@ -19,7 +19,7 @@ def norm_span(s):
 
 def norm_log(r):
     r = getattr(r, "log_record", r)
-    return {"a": dict(r.attributes), "body": r.body}
+    return {"ts": r.timestamp, "a": dict(r.attributes), "body": r.body}
 
 
 def hangup(s):
@@ -43,6 +43,9 @@ def validate(spans, logs, lo, hi):
             errs.append(f"R1 {s['name']}: bad duration {(s['end'] - s['start']) / MS:.0f} ms")
         elif s["start"] < lo or s["end"] > hi:
             errs.append(f"R1 {s['name']}: outside window")
+    for r in logs:  # evaluation records and feedback events are stamped at the end of their span, so they must be inside the window too
+        if r["ts"] is None or not lo <= r["ts"] <= hi:
+            errs.append(f"R1 log record {r['a'].get('gen_ai.evaluation.name') or r['a'].get('event.name')}: outside window")
     if errs:
         return errs
     roots = {}

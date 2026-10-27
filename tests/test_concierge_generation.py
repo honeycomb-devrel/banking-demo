@@ -617,7 +617,14 @@ class TestSchedule:
         end = START + 6 * 60 * MIN
         starts = schedule(START, end, 400)
         assert starts == sorted(starts)
-        assert START <= starts[0] and starts[-1] < end - 10 * MIN  # 20 min margin (15 min for the conversation, 5 for a DB query that outlives a timeout) minus up to 10 min of jitter inside a slot
+        assert START <= starts[0] and starts[-1] < end - 20 * MIN  # 15 min for the conversation, 5 for a DB query that outlives a timeout
+
+    def test_the_margin_also_holds_when_the_window_is_not_a_whole_number_of_slots(self):
+        """A start is up to one 10 min slot after its slot's first minute; the last slot must still leave the full margin."""
+        end = START + 6 * 60 * MIN + 5 * MIN
+        for seed in range(30):
+            R.seed(seed)
+            assert max(schedule(START, end, 2000)) < end - 20 * MIN
 
 
 class TestScript:
