@@ -12,7 +12,7 @@ belong to four fleet customers.
 ## Rules
 - Use the baseline's `run.id`. A new run.id would top BubbleUp and hide the business fields.
 - Spikes must be inside the baseline window. Outside it, there is no normal traffic to compare.
-- Never print `HONEYCOMB_API_KEY`. Never put "moov" in telemetry.
+- Never print `HONEYCOMB_API_KEY`. A real run needs `HONEYCOMB_ENV_NAME=ai-in-finance` in `.env`. A spike may not overlap an earlier `outliers` line (`window=` lists one window per spike); a baseline line is fine. Never put "moov" in telemetry.
 
 ## Steps
 

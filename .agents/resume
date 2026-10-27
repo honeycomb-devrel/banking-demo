@@ -12,5 +12,9 @@ if [ ! -f .env ] && [ -n "${HONEYCOMB_API_KEY:-}" ]; then
     [ -z "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ] || echo "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}"
     [ -z "${TRADING_HONEYCOMB_API_KEY:-}" ] || echo "TRADING_HONEYCOMB_API_KEY=${TRADING_HONEYCOMB_API_KEY}"
     [ -z "${SIM_HONEYCOMB_API_KEY:-}" ] || echo "SIM_HONEYCOMB_API_KEY=${SIM_HONEYCOMB_API_KEY}"
+    # the environment each key belongs to; sending is refused without it
+    [ -z "${HONEYCOMB_ENV_NAME:-}" ] || echo "HONEYCOMB_ENV_NAME=${HONEYCOMB_ENV_NAME}"
+    [ -z "${TRADING_HONEYCOMB_ENV_NAME:-}" ] || echo "TRADING_HONEYCOMB_ENV_NAME=${TRADING_HONEYCOMB_ENV_NAME}"
+    [ -z "${SIM_HONEYCOMB_ENV_NAME:-}" ] || echo "SIM_HONEYCOMB_ENV_NAME=${SIM_HONEYCOMB_ENV_NAME}"
   } > .env
 fi
