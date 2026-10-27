@@ -43,6 +43,13 @@ def reset_env(env):
     log_run("env-reset", f"env={env.lower()} (the environment was deleted and created again; earlier runs for it are gone)")
 
 
+def has_run(kind, *fields):
+    """True when runs.log has a line of this kind (pending, failed or sent) that holds every one of the `fields` as a word."""
+    if not RUNS_LOG.exists():
+        return False
+    return any(l.split()[1:2] == [kind] and all(f in l.split() for f in fields) for l in RUNS_LOG.read_text().splitlines())
+
+
 def find_overlap(env, start, end, kinds=None):
     """The window string of a run for `env` (any capitalisation) in runs.log that overlaps [start, end) (epoch ns), or None.
     A pending, failed or partial run counts like a finished one. `kinds` limits the lines to those kinds (default: all).

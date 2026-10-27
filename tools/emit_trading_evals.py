@@ -7,19 +7,21 @@ that span and carry its trace and span ids.
 Scores: completeness and relevance are 0..1, higher is better.
 Hallucination is 0..1, lower is better (0 = no unsupported claims).
 
-Needs TRADING_HONEYCOMB_API_KEY in .env (an ingest key for trading-system-app).
-Usage: python3 -m tools.emit_trading_evals <target> [--dry-run]     targets: add_cash, pending_trades
-Each run sends new records; running a target twice duplicates them.
+Needs TRADING_HONEYCOMB_API_KEY in .env (an ingest key for trading-system-app) and TRADING_HONEYCOMB_ENV_NAME=trading-system-app next to it.
+Usage: python3 -m tools.emit_trading_evals <target> [--dry-run] [--resend]     targets: add_cash, pending_trades
+A send is written to runs.log (kind trading-evals, with target=). A target that runs.log already shows is refused, because a second send
+duplicates the records; --resend sends it anyway. Records sent before this log existed are not in it.
 """
-import json, sys, time
+import argparse, json, time
 from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.trace import TraceFlags
 from opentelemetry._logs import LogRecord, SeverityNumber
 
-from common import env
+from common import env, guards, runlog
+from common.send import run_send, send_all
 
 JUDGE = {"evaluation.judge.type": "llm", "evaluation.judge.model": "claude-sonnet-4-5"}
 # No gen_ai.operation.name here: a log record that says "invoke_agent" is counted by Honeycomb's
@@ -81,28 +83,17 @@ def records(target):
             for n, v, lbl, x in t["evals"]]
 
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 1 or args[0] not in TARGETS:
-        raise SystemExit(f"Usage: python3 -m tools.emit_trading_evals <{'|'.join(TARGETS)}> [--dry-run]")
-    T = TARGETS[args[0]]
-    evals = records(args[0])
+ENV_NAME = "trading-system-app"
 
-    if "--dry-run" in argv:
-        for e in evals:
-            print(json.dumps(e, indent=2))
-        return
 
-    env.load_env()
-    key = env.require_key("TRADING_HONEYCOMB_API_KEY")
-    provider = LoggerProvider(resource=Resource.create({"service.name": "concierge-backend",
-                                                        "deployment.environment.name": "production"}))
-    provider.add_log_record_processor(SimpleLogRecordProcessor(
-        OTLPLogExporter(endpoint=env.otlp_url("logs"), headers={"x-honeycomb-team": key})))
+def build(target):
+    """The evaluation log records of one target, as the SDK would send them."""
+    T = TARGETS[target]
+    sink = InMemoryLogRecordExporter()
+    provider = LoggerProvider(resource=Resource.create({"service.name": "concierge-backend", "deployment.environment.name": "production"}))
+    provider.add_log_record_processor(SimpleLogRecordProcessor(sink))
     logger = provider.get_logger("concierge.evaluations")
-
-    for e in evals:
+    for e in records(target):
         logger.emit(LogRecord(
             timestamp=T["end_ns"], observed_timestamp=time.time_ns(),
             trace_id=T["trace_id"], span_id=T["span_id"], trace_flags=TraceFlags(TraceFlags.SAMPLED),
@@ -110,8 +101,36 @@ def main(argv=None):
             body=f"{e['gen_ai.evaluation.name']}: {e['gen_ai.evaluation.score.label']} "
                  f"({e['gen_ai.evaluation.score.value']})",
             attributes={"event.name": "gen_ai.evaluation.result", **e}))
+    logs = sink.get_finished_logs()
     provider.shutdown()
-    print("sent", len(evals), "evaluation log records")
+    return logs
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python3 -m tools.emit_trading_evals")
+    ap.add_argument("target", choices=sorted(TARGETS))
+    ap.add_argument("--dry-run", action="store_true", help="print the records, send nothing")
+    ap.add_argument("--resend", action="store_true", help="send a target that runs.log shows as sent already")
+    a = ap.parse_args(argv)
+
+    if a.dry_run:
+        for e in records(a.target):
+            print(json.dumps(e, indent=2))
+        return
+
+    env.load_env()
+    key, env_name = guards.target("TRADING_HONEYCOMB_API_KEY")
+    if env_name != ENV_NAME:
+        raise SystemExit(f"{guards.name_var('TRADING_HONEYCOMB_API_KEY')} is {env_name}, but these records belong to {ENV_NAME}.")
+    if not a.resend and runlog.has_run("trading-evals", f"env={env_name}", f"target={a.target}"):
+        raise SystemExit(f"runs.log already has a send of {a.target} (finished, pending or failed). A second send duplicates the records; check Honeycomb, then pass --resend.")
+    logs = build(a.target)
+    exporter = OTLPLogExporter(endpoint=env.otlp_url("logs"), headers={"x-honeycomb-team": key})
+    try:
+        run_send("trading-evals", f"env={env_name} target={a.target} records={len(logs)}", lambda: send_all([(exporter, logs)]))
+    finally:
+        exporter.shutdown()
+    print("sent", len(logs), "evaluation log records")
 
 
 if __name__ == "__main__":
