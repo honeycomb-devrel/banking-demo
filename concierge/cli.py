@@ -1,10 +1,11 @@
 """Command line for the Concierge simulator: build, check, report, and optionally send."""
-import argparse, os, secrets, time
+import argparse, secrets
 from collections import Counter
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-from common import env, runlog
+from common import env, guards, runlog
+from common.send import SendError, send_all
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import beats, runtime
 from .catalog import AGENT_BUG_OUTCOME, CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
@@ -55,14 +56,13 @@ def report_agent_bug(convs):
 
 
 def send(key):
-    """Export every span and log record in memory. Exits without returning when Honeycomb does not accept them."""
+    """Export every span and log record in memory. Raises SendError at the first batch Honeycomb does not accept."""
     hdr = {"x-honeycomb-team": key}
     te, le = OTLPSpanExporter(endpoint=env.otlp_url("traces"), headers=hdr), OTLPLogExporter(endpoint=env.otlp_url("logs"), headers=hdr)
-    sp, lg = SPANS.get_finished_spans(), LOGS.get_finished_logs()
-    results = [te.export(sp[i:i + 500]) for i in range(0, len(sp), 500)] + [le.export(lg[i:i + 500]) for i in range(0, len(lg), 500)]
-    te.shutdown(); le.shutdown()
-    if any(r.name != "SUCCESS" for r in results):
-        raise SystemExit("Honeycomb did not accept every batch. Nothing was written to runs.log; check the key and endpoint.")
+    try:
+        send_all([(te, SPANS.get_finished_spans()), (le, LOGS.get_finished_logs())])
+    finally:
+        te.shutdown(); le.shutdown()
 
 
 def main(argv=None):
@@ -76,7 +76,9 @@ def main(argv=None):
     ap.add_argument("--customer-seed", type=int, help="seed for the customer pool (default: the run seed, so pass it to get the same people); keep it fixed to get the same people on every day")
     ap.add_argument("--story", action="store_true", help="apply the story beats in concierge/beats.py")
     ap.add_argument("--runaway", metavar="MIN-MAX", help="start MIN-MAX runaway valuation conversations per 24 h in this window (a trial outside the story dates; works with or without --story)")
-    ap.add_argument("--env-name", help="Honeycomb environment name that SIM_HONEYCOMB_API_KEY belongs to (recorded in runs.log)")
+    ap.add_argument("--env-name", help="optional: Honeycomb environment name; it must equal SIM_HONEYCOMB_ENV_NAME in .env, which names the environment "
+                    "SIM_HONEYCOMB_API_KEY belongs to (a dry run uses it for the runs.log overlap check when .env has no name)")
+    ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a window that starts longer ago than this (default %(default)s)")
     ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
     a = ap.parse_args(argv)
     if a.customers > MAX_CUSTOMERS:
@@ -85,18 +87,18 @@ def main(argv=None):
     seed = a.seed if a.seed is not None else secrets.randbelow(10**9)
     start = parse_utc(a.start)
     endt = start + int(a.hours * 60 * MIN)
-    if endt > time.time_ns() - 60 * MIN:
-        raise SystemExit(f"End {fmt_utc(endt)} is less than 1 h before now. Pick an earlier start.")
-    if not a.dry_run:
-        key = os.environ.get("SIM_HONEYCOMB_API_KEY")
-        if not (a.env_name and key):
-            raise SystemExit("Sending needs --env-name and SIM_HONEYCOMB_API_KEY in .env (or use --dry-run).")
-        if a.env_name == "trading-system-app":
-            raise SystemExit("Never send simulated data to trading-system-app.")
-        w = runlog.find_overlap(a.env_name, start, endt)
-        if w:
-            raise SystemExit(f"Window overlaps a run already in runs.log for env {a.env_name}: {w}")
+    guards.check_window(start, endt, a.max_age_days)
+    key, env_name = guards.target("SIM_HONEYCOMB_API_KEY", a.env_name, send=not a.dry_run)
+    if env_name == "trading-system-app":
+        raise SystemExit("Never send simulated data to trading-system-app.")
+    overlap = env_name and runlog.find_overlap(env_name, start, endt)
+    if overlap and not a.dry_run:
+        raise SystemExit(f"Window overlaps a run already in runs.log for env {env_name}: {overlap}")
     print(f"window {fmt_utc(start)} -> {fmt_utc(endt)}  run.id {runtime.RUN_ID}  seed {seed}")
+    if overlap:
+        print(f"WARNING: the window overlaps a run already in runs.log for env {env_name}: {overlap}. The real send will refuse it.")
+    elif a.dry_run and not env_name:
+        print("No overlap check: no environment name. Set SIM_HONEYCOMB_ENV_NAME in .env or pass --env-name.")
     beats.ACTIVE[:] = beats.STORY if a.story else []
     if a.runaway:
         beats.ACTIVE.append(beats.Beat("runaway valuation trial", start, endt, runaway=tuple(int(x) for x in a.runaway.split("-"))))
@@ -115,8 +117,16 @@ def main(argv=None):
     if a.dry_run:
         return len(convs), len(spans), len(LOGS.get_finished_logs()), sum("runaway" in c for c in convs)
     n_logs = len(LOGS.get_finished_logs())
-    send(key)
-    summary = f"run_id={runtime.RUN_ID} env={a.env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)} seed={seed}"
+    summary = (f"run_id={runtime.RUN_ID} env={env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)} "
+               f"seed={seed} customer_seed={seed if a.customer_seed is None else a.customer_seed} customers={a.customers} per_day={a.per_day:g} "
+               f"story={'yes' if a.story else 'no'} runaway={a.runaway or 'no'}")
+    runlog.start_run("concierge-sim", summary)  # the window is blocked from here on, whatever happens to the send
+    try:
+        send(key)
+    except SendError as e:
+        runlog.settle_run("concierge-sim", summary, f"status={e.status} batches={e.accepted}/{e.total}")
+        raise SystemExit(f"Honeycomb did not accept every batch ({e.accepted} of {e.total} went out). runs.log marks the window {e.status}, "
+                         "so it stays blocked: check what is in Honeycomb before you send it again.")
     print(summary)
-    runlog.log_run("concierge-sim", summary)
+    runlog.settle_run("concierge-sim", summary)
     return len(convs), len(spans), n_logs, sum("runaway" in c for c in convs)
