@@ -35,9 +35,9 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R9 and `collect()`. |
-| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. |
+| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
 | `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, runaway valuations on every day up to 10-20, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. |
-| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. |
+| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
 
 ## Tests
 

@@ -97,6 +97,10 @@ class TestRunLog:
         found = runlog.find_overlap("sim", parse_utc(start), parse_utc(end))
         assert (found == "2026-10-13T13:00:00Z..2026-10-13T21:00:00Z") if overlaps else found is None
 
+    def test_find_overlap_reads_lines_with_and_without_a_seed(self):
+        self.write("t concierge-sim run_id=r env=sim conversations=1 spans=1 window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z seed=482913377")
+        assert runlog.find_overlap("sim", self.A, self.B) == "2026-10-13T13:00:00Z..2026-10-13T21:00:00Z"
+
     def test_other_environments_and_name_prefixes_do_not_count(self):
         w = "window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z"
         self.write(f"t concierge-sim run_id=r env=sim-other conversations=1 {w}",
