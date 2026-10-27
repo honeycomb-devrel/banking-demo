@@ -8,7 +8,7 @@ from common import runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
 from concierge import backfill, cli
 
-PAST = ["--start", "2025-01-06T12:00Z", "--hours", "1", "--per-day", "100", "--max-age-days", "99999"]
+PAST = ["--start", "2025-01-06T12:00Z", "--hours", "1", "--per-day", "100", "--max-age-days", "99999", "--no-stories"]   # the guards do not care about stories
 
 
 def sim(monkeypatch, name="sim-a"):
@@ -55,7 +55,7 @@ def test_every_run_has_runaway_conversations_with_or_without_story_on_any_date_a
     """Runaway valuation turns are part of the baseline: 5-8 per 24 h in any window, also in 2025, far from every story date."""
     for start in ("2026-09-22T04:00Z", "2025-01-06T04:00Z"):
         day = ["--start", start, "--hours", "24", "--per-day", "30", "--max-age-days", "99999", "--dry-run"]
-        for extra in ([], ["--story"]):
+        for extra in (["--no-stories"], []):                                    # no story, and every story at random times
             n = cli.main([*day, *extra])
             out = capsys.readouterr().out
             assert 5 <= n[3] <= 8 and "conversations with a runaway valuation turn (context limit 200,000 tokens)" in out
@@ -70,6 +70,66 @@ def test_a_run_of_six_hours_has_runaway_conversations_on_most_seeds(sent):
     """The window of a live send: a quarter of the daily 5-8 is 1-2 conversations, so a plain 6 h run is never without them."""
     for seed in range(5):
         assert cli.main(["--start", "2026-10-27T11:00Z", "--hours", "6", "--per-day", "250", "--max-age-days", "99999", "--seed", str(seed), "--dry-run"])[3] >= 1
+
+
+def run_dry(capsys, start, hours, *more, per_day=900):
+    capsys.readouterr()
+    cli.main(["--start", start, "--hours", str(hours), "--per-day", str(per_day), "--seed", "3", "--max-age-days", "99999", "--dry-run", *more])
+    return capsys.readouterr().out
+
+
+def share429(out):
+    outcomes = eval(re.search(r"turn outcomes: (\{.*\})", out).group(1))
+    return outcomes.get("provider_429_retry", 0) / sum(outcomes.values())
+
+
+def test_a_story_at_a_chosen_time_plays_on_any_date_inside_its_own_window_only(sent, capsys):
+    """NAME@TIME begins the story at TIME. Rate-limit story: 4 h with 10x the 429 weight (about 24 % of turns instead of 3 %)."""
+    for day in ("2020-03-02", "2025-01-06", "2026-10-20"):
+        plain = run_dry(capsys, f"{day}T14:00Z", 4, "--no-stories")
+        played = run_dry(capsys, f"{day}T14:00Z", 4, "--story", f"rate-limit-afternoon@{day}T14:00Z")
+        assert f"rate-limit-afternoon begins {day}T14:00:00Z, runs 4 h" in played and "begins" not in plain
+        assert share429(plain) < .08 and share429(played) > .15, (day, share429(plain), share429(played))
+    # at a time after the window it has no effect and says so; with half the window inside it, only that half is affected
+    assert "outside this window: no effect" in run_dry(capsys, "2025-01-06T08:00Z", 1, "--story", "rate-limit-afternoon@2025-02-01T00:00Z")
+    assert share429(run_dry(capsys, "2025-01-06T14:00Z", 4, "--story", "rate-limit-afternoon@2025-01-06T16:00Z")) < share429(played)
+
+
+def test_by_default_every_story_plays_at_random_times_and_the_story_seed_decides_when(sent, capsys):
+    out = run_dry(capsys, "2025-01-06T00:00Z", 24, "--story-seed", "5", per_day=20)
+    assert "stories: all  story seed 5" in out
+    same = run_dry(capsys, "2025-01-06T00:00Z", 24, "--story-seed", "5", per_day=20)
+    other = run_dry(capsys, "2025-01-06T00:00Z", 24, "--story-seed", "6", per_day=20)
+    begins = lambda o: re.findall(r"^  (\S+) begins (\S+)", o, re.M)
+    assert begins(out) == begins(same) and begins(out)
+    assert begins(out) != begins(other)
+    assert not re.search(r"stories: none", out)
+    assert "story seed" in run_dry(capsys, "2025-01-06T00:00Z", 1, per_day=20)                    # without a seed a fresh one is drawn and printed
+
+
+def test_only_the_stories_named_play_and_no_stories_plays_none_and_the_two_options_exclude_each_other(sent, capsys):
+    out = run_dry(capsys, "2025-01-06T00:00Z", 24, "--story", "market-sell-off", "--story-seed", "2", per_day=20)
+    names = {n for n, _ in re.findall(r"^  (\S+) begins (\S+)", out, re.M)}
+    assert names <= {"market-sell-off"} and "stories: market-sell-off" in out
+    assert "stories: none" in run_dry(capsys, "2025-01-06T00:00Z", 6, "--no-stories", per_day=20)
+    with pytest.raises(SystemExit):
+        cli.main([*PAST, "--no-stories", "--story", "market-sell-off", "--dry-run"])
+
+
+def test_an_unknown_story_is_refused_with_the_list_and_list_stories_prints_them(sent, capsys):
+    with pytest.raises(SystemExit, match="Unknown story 'nope'. Known stories: rate-limit-afternoon"):
+        cli.main([*PAST[:-1], "--story", "nope", "--dry-run"])
+    cli.main(["--list-stories"])
+    out = capsys.readouterr().out
+    assert all(name in out for name in ("rate-limit-afternoon", "portfolio-specialist-totals-bug", "app-hangs-on-send")) and "per 7 days" in out
+
+
+def test_the_hang_story_hits_the_newest_release_at_the_time_it_begins(sent):
+    from concierge import beats
+    from common.timeutil import parse_utc
+    assert beats.play("app-hangs-on-send", parse_utc("2026-10-20T00:00Z"))[0].version == "0.2.0-demo"
+    assert beats.play("app-hangs-on-send", parse_utc("2026-10-01T00:00Z"))[0].version == "0.1.0-demo"
+    assert beats.play("app-hangs-on-send", parse_utc("2025-01-06T00:00Z"))[0].version == "0.0.9-demo"
 
 
 def test_start_is_required():
@@ -184,11 +244,11 @@ def test_the_seed_is_random_per_run_printed_and_recorded_and_a_given_seed_reprod
 
 def test_the_runs_log_line_holds_every_option_that_made_the_data(sent, monkeypatch):
     sim(monkeypatch)
-    cli.main([*PAST, "--seed", "5", "--customer-seed", "9", "--customers", "40", "--per-day", "75.5", "--story", "--runaway", "2-3"])
-    cli.main(["--start", "2025-01-06T13:00Z", "--hours", "1", "--max-age-days", "99999", "--seed", "6", "--per-day", "50"])
+    cli.main([*PAST[:-1], "--seed", "5", "--customer-seed", "9", "--customers", "40", "--per-day", "75.5", "--story", "rate-limit-afternoon@2025-01-06T12:00Z", "--story", "market-sell-off@2025-01-06T12:30Z", "--story-seed", "8", "--runaway", "2-3"])
+    cli.main(["--start", "2025-01-06T13:00Z", "--hours", "1", "--max-age-days", "99999", "--seed", "6", "--per-day", "50", "--story-seed", "9"])
     first, second = runs_log().splitlines()
-    assert first.endswith("seed=5 customer_seed=9 customers=40 per_day=75.5 story=yes runaway=2-3")
-    assert second.endswith("seed=6 customer_seed=6 customers=300 per_day=50 story=no runaway=default")   # no --customer-seed: the pool follows the seed
+    assert first.endswith("seed=5 customer_seed=9 customers=40 per_day=75.5 story=rate-limit-afternoon@2025-01-06T12:00Z,market-sell-off@2025-01-06T12:30Z story_seed=8 runaway=2-3")
+    assert second.endswith("seed=6 customer_seed=6 customers=300 per_day=50 story=all story_seed=9 runaway=default")   # no --customer-seed: the pool follows the seed
     assert runlog.find_overlap("sim-a", parse_utc("2025-01-06T12:30Z"), parse_utc("2025-01-06T12:40Z")) == "2025-01-06T12:00:00Z..2025-01-06T13:00:00Z"
 
 

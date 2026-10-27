@@ -4,6 +4,7 @@ import socket
 import pytest
 
 from common import env, guards, runlog
+from concierge import beats
 
 KEYS = ("HONEYCOMB_API_KEY", "TRADING_HONEYCOMB_API_KEY", "SIM_HONEYCOMB_API_KEY", "OTEL_EXPORTER_OTLP_ENDPOINT")
 
@@ -29,3 +30,11 @@ def honeycomb_auth(monkeypatch):
             raise SystemExit("Could not ask Honeycomb which environment the key belongs to (unknown test key).")
         return key.split(":", 1)[0].lower()
     monkeypatch.setattr(guards, "env_name_of", env_name_of)
+
+
+@pytest.fixture(autouse=True)
+def no_stories_left_behind():
+    """A run sets the stories in force (beats.ACTIVE); no test may leave them to the next one."""
+    beats.ACTIVE[:] = []
+    yield
+    beats.ACTIVE[:] = []

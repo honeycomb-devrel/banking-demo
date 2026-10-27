@@ -77,7 +77,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 
 - Window: the 14 days ending at least 1 h before the run. Send one day at a time, oldest first.
 - Resumable: record each finished day in `runs.log` with the environment name and `run.id`. Re-running skips finished days and refuses to overlap.
-- Story beats across the two weeks, each one found by a query in the demo: a slow day on one tool backend (timeouts cluster on `get_portfolio_breakdown`), a provider rate-limit afternoon, a new app version with a bug, a prompt change that raises or lowers eval scores, a quiet weekend, and an agent that blows up (O11).
+- Stories (`concierge/beats.py`): every run plays all of them by default, each at random times, a varied number of times with random gaps; none has a calendar date (`--story NAME[@TIME]`, `--no-stories`, `--story-seed`). Each one is found by a query in the demo: a slow day on one tool backend (timeouts cluster on `get_portfolio_breakdown`), a provider rate-limit afternoon, a new app version with a bug, a prompt change that raises or lowers eval scores, a quiet weekend, and an agent that blows up (O11).
 - Size: estimate events per day in the dry run (conversations × turns × about 10 spans) and check the Honeycomb plan limit before sending.
 - Done when: the dry run prints per-day counts and the estimated total, and a one-day real run matches the estimate within 10%.
 
@@ -113,9 +113,9 @@ An audit of the week 10-13..10-20 (3,854 turns) found no child after its parent 
 - a hang-up is a user cancel 60-240 s after sending (`client_abandoned`, 5 min `APP_TIMEOUT_MS`); the server spans end 20-200 ms after the client root;
 - evaluation records and feedback events are stamped at the end of their span;
 - only agent and model spans carry `gen_ai.conversation.id`;
-- the `agent_bug` story: an unhandled exception in `PortfolioSpecialist`'s own code, 1 error, both agents answer, low scores. The beat runs from 2026-10-19T17:00Z (p = 0.1) to 2026-10-21T04:00Z (p = 0.05 from 10-20T04:00Z).
+- the `agent_bug` story: an unhandled exception in `PortfolioSpecialist`'s own code, 1 error, both agents answer, low scores. The story is `portfolio-specialist-totals-bug`: 11 h at p = 0.1, then 24 h at p = 0.05 from whenever it begins (the week 10-13..10-21 played it at 2026-10-19T17:00Z, before stories had random times).
 
-Send and audit (#23): the day 2026-10-20T04:00Z..10-21T04:00Z (`--story --customer-seed 1 --per-day 250`, the same options as `concierge.backfill`; the seed is random, printed by the dry run, and the send reuses that seed) goes into the environment only with the owner's go-ahead. Then the audit queries run on that day: children after parent, exceptions after their span, evaluation records against the `invoke_agent` end, `invoke_agent` without output, error spans per timeout trace, `gen_ai.conversation.id` on non-agentic spans, abandoned durations, `agent_bug` conversations, and events per day against the estimate. Done when the docs match the code and the audit shows 0 violations apart from the two allowed cases.
+Send and audit (#23): the day 2026-10-20T04:00Z..10-21T04:00Z (`--story portfolio-specialist-totals-bug@2026-10-19T17:00Z --customer-seed 1 --per-day 250`, the same options as `concierge.backfill`; the seed is random, printed by the dry run, and the send reuses that seed) goes into the environment only with the owner's go-ahead. Then the audit queries run on that day: children after parent, exceptions after their span, evaluation records against the `invoke_agent` end, `invoke_agent` without output, error spans per timeout trace, `gen_ai.conversation.id` on non-agentic spans, abandoned durations, `agent_bug` conversations, and events per day against the estimate. Done when the docs match the code and the audit shows 0 violations apart from the two allowed cases.
 
 ## Later / open questions
 

@@ -292,6 +292,78 @@ class TestEvaluations:
             assert (r.attributes["gen_ai.evaluation.score.label"], r.attributes["gen_ai.evaluation.score.value"]) in {("up", 1), ("down", 0)}
 
 
+class TestStorySchedule:
+    """When the stories begin: random, varied, never tied to a date, and the same for every window that asks."""
+    LO = parse_utc("2026-06-01T00:00Z")
+    MONTH = 28 * beats.DAY
+
+    def begins(self, name, seed, lo=None, days=28):
+        lo = self.LO if lo is None else lo
+        return beats.begins(name, seed, lo, lo + days * beats.DAY)
+
+    def test_the_number_of_runs_and_the_gaps_between_them_vary_from_seed_to_seed(self):
+        counts = {s: len(self.begins("rate-limit-afternoon", s)) for s in range(30)}
+        assert len(set(counts.values())) >= 3 and min(counts.values()) < max(counts.values())          # 1-3 per week: 4 to 12 in 28 days
+        gaps = {round(b - a) // beats.HOUR for s in range(30) for a, b in zip(self.begins("trades-service-slow", s), self.begins("trades-service-slow", s)[1:])}
+        assert len(gaps) >= 10                                                                         # the space between repeats is not fixed
+
+    def test_each_story_begins_in_its_own_hours_and_on_a_weekday_when_it_says_so(self):
+        import datetime as dt
+        for name, st in beats.STORIES.items():
+            for seed in range(10):
+                for t in self.begins(name, seed, days=56):
+                    d = dt.datetime.fromtimestamp(t / 1e9, dt.timezone.utc)
+                    if st.hours:
+                        assert st.hours[0] <= d.hour + d.minute / 60 < st.hours[1], (name, d)
+                    if st.weekdays:
+                        assert d.weekday() < 5, (name, d)
+
+    def test_stories_do_not_all_begin_at_once_and_never_overlap_themselves(self):
+        for seed in range(30):
+            every = sorted((t, n) for n in beats.STORIES for t in self.begins(n, seed, days=56))
+            assert all(b[0] - a[0] >= beats.APART for a, b in zip(every, every[1:]) if a[1] != b[1]), seed
+            for n in beats.STORIES:
+                mine = self.begins(n, seed, days=56)
+                assert all(b - a >= beats.length(n) * beats.HOUR for a, b in zip(mine, mine[1:])), (n, seed)
+
+    def test_every_story_shows_up_over_a_couple_of_months(self):
+        for n in beats.STORIES:
+            assert sum(len(self.begins(n, s, days=56)) for s in range(20)) > 20, n
+
+    def test_the_schedule_does_not_depend_on_the_window_asked_about(self):
+        """A backfill sends a day at a time. Asking day by day finds the same begins as asking for the month, including a story that began
+        the evening before and runs into the day."""
+        for seed in (1, 2, 3):
+            for n in beats.STORIES:
+                whole = self.begins(n, seed)
+                by_day = {t for d in range(28) for t in beats.begins(n, seed, self.LO + d * beats.DAY, self.LO + (d + 1) * beats.DAY)}
+                assert {t for t in whole if t >= self.LO} <= by_day, (n, seed)
+                for t in whole:   # every day a story touches knows about it
+                    for d in range(28):
+                        day_lo = self.LO + d * beats.DAY
+                        if t < day_lo + beats.DAY and t + beats.length(n) * beats.HOUR > day_lo:
+                            assert t in beats.begins(n, seed, day_lo, day_lo + beats.DAY), (n, seed, d)
+
+    def test_a_story_that_began_before_the_window_is_in_it_while_it_runs(self):
+        t = self.begins("app-hangs-on-send", 4, days=60)[0]       # 72 h long
+        assert beats.begins("app-hangs-on-send", 4, t + 2 * beats.DAY, t + 3 * beats.DAY) == [t]
+        assert beats.begins("app-hangs-on-send", 4, t + 3 * beats.DAY + 1, t + 4 * beats.DAY) == []   # over by then
+
+    def test_a_chosen_time_is_used_as_given_and_an_unknown_name_is_refused(self):
+        at = parse_utc("2031-02-03T04:05Z")
+        assert beats.plan(["market-sell-off@2031-02-03T04:05Z"], 1, 0, 1) == [("market-sell-off", at)]
+        assert [n for n, _ in beats.plan(None, 1, self.LO, self.LO + self.MONTH)] != []
+        with pytest.raises(SystemExit, match="Unknown story"):
+            beats.plan(["nope"], 1, 0, 1)
+
+    @pytest.mark.parametrize("begin", ["2020-03-02T09:00Z", "2026-10-19T17:00Z", "2031-06-01T00:00Z"])
+    def test_a_story_plays_from_any_start_with_the_same_offsets(self, begin):
+        at = parse_utc(begin)
+        beats.ACTIVE[:] = beats.play("portfolio-specialist-totals-bug", at)
+        rate = lambda hours: beats.agent_bug(at + int(hours * 60 * MIN))
+        assert rate(-0.01) == 0 and rate(0) == rate(10.99) == .1 and rate(11) == rate(34.99) == .05 and rate(35) == 0
+
+
 class TestBeats:
     def test_a_beat_changes_only_what_it_names_and_only_inside_its_window(self, monkeypatch):
         lo, hi = START + 2 * 60 * MIN, START + 4 * 60 * MIN
@@ -339,15 +411,8 @@ class TestBeats:
             sc = scores[(tid, conc["sid"])]
             assert sc["completeness"] <= .2 and sc["hallucination"] == 0
 
-    def test_the_story_has_an_agent_bug_beat_and_a_run_without_story_never_has_one(self):
-        assert any(b.agent_bug for b in beats.STORY)
+    def test_a_run_without_a_story_never_has_an_agent_bug(self):
         assert "agent_bug" not in {o for o, _ in catalog.OUTCOMES}
-
-    def test_the_story_has_the_agent_bug_from_the_release_on_2026_10_19_through_the_send_day(self):
-        t = parse_utc("2026-10-19T17:00Z")
-        while t < parse_utc("2026-10-21T04:00Z"):
-            assert next((b.agent_bug for b in beats.STORY if b.start <= t < b.end and b.agent_bug), 0) > 0, t
-            t += 60 * MIN
 
 
 @pytest.fixture(scope="module")
@@ -390,7 +455,7 @@ class TestRunawayValuation:
         """The runaway turns are not a dated story: a date past the last story beat, or long before the first, has the same rate."""
         for day in ("2020-01-01", "2025-01-06", "2026-08-20", "2026-10-21", "2026-10-27", "2031-06-01"):
             assert beats.runaway_per_day(parse_utc(f"{day}T12:00Z")) == (5, 8), day
-        assert not any(b.runaway for b in beats.STORY)
+        assert not any(kw.get("runaway") for st in beats.STORIES.values() for _, _, kw in st.parts)   # no story sets or dates the rate
 
     def test_the_whole_run_passes_the_validator(self, story_sim):
         assert validate(story_sim.spans, story_sim.logs, story_sim.lo, story_sim.hi) == []
