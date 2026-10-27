@@ -5,7 +5,7 @@ from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
 from common import env, guards, runlog
-from common.send import SendError, send_all
+from common.send import run_send, send_all
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import beats, runtime
 from .catalog import AGENT_BUG_OUTCOME, CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
@@ -91,14 +91,8 @@ def main(argv=None):
     key, env_name = guards.target("SIM_HONEYCOMB_API_KEY", a.env_name, send=not a.dry_run)
     if env_name == "trading-system-app":
         raise SystemExit("Never send simulated data to trading-system-app.")
-    overlap = env_name and runlog.find_overlap(env_name, start, endt)
-    if overlap and not a.dry_run:
-        raise SystemExit(f"Window overlaps a run already in runs.log for env {env_name}: {overlap}")
+    guards.check_overlap(env_name, [(start, endt)], a.dry_run)
     print(f"window {fmt_utc(start)} -> {fmt_utc(endt)}  run.id {runtime.RUN_ID}  seed {seed}")
-    if overlap:
-        print(f"WARNING: the window overlaps a run already in runs.log for env {env_name}: {overlap}. The real send will refuse it.")
-    elif a.dry_run and not env_name:
-        print("No overlap check: no environment name. Set SIM_HONEYCOMB_ENV_NAME in .env or pass --env-name.")
     beats.ACTIVE[:] = beats.STORY if a.story else []
     if a.runaway:
         beats.ACTIVE.append(beats.Beat("runaway valuation trial", start, endt, runaway=tuple(int(x) for x in a.runaway.split("-"))))
@@ -120,13 +114,5 @@ def main(argv=None):
     summary = (f"run_id={runtime.RUN_ID} env={env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)} "
                f"seed={seed} customer_seed={seed if a.customer_seed is None else a.customer_seed} customers={a.customers} per_day={a.per_day:g} "
                f"story={'yes' if a.story else 'no'} runaway={a.runaway or 'no'}")
-    runlog.start_run("concierge-sim", summary)  # the window is blocked from here on, whatever happens to the send
-    try:
-        send(key)
-    except SendError as e:
-        runlog.settle_run("concierge-sim", summary, f"status={e.status} batches={e.accepted}/{e.total}")
-        raise SystemExit(f"Honeycomb did not accept every batch ({e.accepted} of {e.total} went out). runs.log marks the window {e.status}, "
-                         "so it stays blocked: check what is in Honeycomb before you send it again.")
-    print(summary)
-    runlog.settle_run("concierge-sim", summary)
+    run_send("concierge-sim", summary, lambda: send(key))
     return len(convs), len(spans), n_logs, sum("runaway" in c for c in convs)

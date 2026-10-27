@@ -2,6 +2,7 @@
 import os
 import time
 
+from . import runlog
 from .timeutil import MIN, fmt_utc
 
 DAY = 24 * 60 * MIN
@@ -38,3 +39,18 @@ def target(key_var, given=None, send=True):
     if send and not (key and name):
         raise SystemExit(f"Sending needs {key_var} and {var} (the environment that key belongs to) in .env (or use --dry-run).")
     return key, name or given or None
+
+
+def check_overlap(env_name, windows, dry_run, kinds=None):
+    """Exit when a window [start, end) of `windows` overlaps a run already in runs.log for `env_name`. A dry run prints a warning instead,
+    because the real send will refuse; without a name it says that nothing was checked. `kinds` limits the runs.log lines that count."""
+    if not env_name:
+        if dry_run:
+            print("No overlap check: no environment name. Set the *_ENV_NAME variable next to the key in .env, or pass --env-name.")
+        return
+    for start, end in windows:
+        found = runlog.find_overlap(env_name, start, end, kinds)
+        if found and dry_run:
+            print(f"WARNING: the window overlaps a run already in runs.log for env {env_name}: {found}. The real send will refuse it.")
+        elif found:
+            raise SystemExit(f"Window overlaps a run already in runs.log for env {env_name}: {found}")
