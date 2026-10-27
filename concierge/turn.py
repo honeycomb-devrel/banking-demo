@@ -213,6 +213,7 @@ class Turn:
         if abandoned:
             # the client root ends first; the server spans end after it, innermost first
             t = self.finish(conc, self.abort_at, "request cancelled by client", "CancelledError")
+            api.set_attribute("http.response.status_code", 499)
             end(api, t + ms(R.uniform(1, 3)), "client closed request", "ClientClosedRequest")
             cerr = ("Canceled", "java.io.IOException")
             e = self.cancel_at
@@ -220,6 +221,7 @@ class Turn:
             conc.set_attribute("gen_ai.output.messages", jd(out_of(msg_asst(answer), "end_turn")))
             t = self.finish(conc, t + ms(R.uniform(1, 3)))
             t += ms(R.uniform(1, 4))
+            api.set_attribute("http.response.status_code", 200)
             end(api, t)
             e = t + net() + ms(R.uniform(15, 60))
             cerr = None

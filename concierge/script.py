@@ -93,7 +93,7 @@ def plan_for(step, c, conv, day):
                      "The transfer form is open. Choose a direction and an amount.", "Here's the transfer form. Fill in the amount and direction.",
                      "open the transfer form", {"transfer.step": "form"})
     if step == "transfer_amount":
-        d = conv.get("tdir") or R.choice(["in", "in", "out"]); amt = R.choice([100, 150, 250, 300, 400, 500, 750, 1000])
+        d = R.choice(["in", "in", "out"]); amt = R.choice([100, 150, 250, 300, 400, 500, 750, 1000])
         conv["transfer"] = (d, amt)
         word = "Add" if d == "in" else "Withdraw"
         return route("transfers", f"{word} ${amt:,.2f} {'to' if d == 'in' else 'from'} my account.",

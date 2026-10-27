@@ -14,6 +14,9 @@ from .script import plan_for
 from .turn import Turn, msg_asst, msg_user
 
 
+APPLIED_OUTCOMES = ("ok", "slow_but_ok", "provider_429_retry")  # the outcomes in which the tool call of the turn succeeded
+
+
 def build_conv(c, t_start, runaway=False):
     """runaway: the customer also asks for a valuation of every asset at one point of the conversation, which ends in the context overflow."""
     day = fmt_utc(t_start)[:10]
@@ -48,8 +51,6 @@ def build_conv(c, t_start, runaway=False):
         fl = FLOWS[f] if (f != "trades" or c["trades"]) else FLOWS[f][:1]
         steps += fl
         bounds.append(len(steps))
-        if f == "transfer_direct":
-            conv["tdir"] = None
     steps = steps[:n]
     if runaway:  # between two flows, or at the end; a conversation never has more than 6 turns
         steps.insert(R.choice([b for b in bounds if b <= len(steps)]), RUNAWAY_FLOW)
@@ -77,6 +78,9 @@ def build_conv(c, t_start, runaway=False):
             emit_evals(turn)
         conv["turns"].append((t, turn.client_end, STEP_INTENT[step], "chip" if plan["user"].startswith(CHIPS) else "text", o,
                               plan["user"], plan["final_answer"] if turn.answered else ""))
+        if step == "trades_confirm" and o in APPLIED_OUTCOMES:  # the tool ran, so a later "pending trades" shows the new quantity
+            trade, quantity = conv["change"]
+            trade["quantity"] = quantity
         if turn.answered:
             conv["hist"] += [msg_user(plan["user"]), msg_asst(plan["final_answer"])]
         # feedback tap

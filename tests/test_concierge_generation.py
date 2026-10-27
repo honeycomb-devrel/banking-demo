@@ -6,6 +6,7 @@ import pytest
 
 from common.timeutil import MIN, parse_utc
 from concierge import beats, catalog
+from concierge.conversation import APPLIED_OUTCOMES, build_conv
 from concierge.customers import MAX_CUSTOMERS, alloc, app_version, holdings, make_customers
 from concierge.runtime import LOGS, MS, R, SPANS
 from concierge.script import plan_for
@@ -156,6 +157,20 @@ class TestOutcomes:
     def spans_of(self, sim, outcome):
         info = turn_of_trace(sim)
         return [(by_trace(sim.spans)[tid], turn) for tid, (_, turn) in info.items() if turn[4] == outcome]
+
+    def test_the_api_server_span_has_a_response_status_that_matches_the_outcome(self, sim):
+        info = turn_of_trace(sim)
+        seen = set()
+        for tid, ss in by_trace(sim.spans).items():
+            (api,) = [s for s in ss if s["name"] == "POST /chat"]
+            outcome = info[tid][1][4]
+            assert api["a"]["http.response.status_code"] == (499 if outcome == "abandoned" else 200)
+            seen.add(outcome)
+        assert "abandoned" in seen and "ok" in seen
+
+    def test_a_429_outcome_always_shows_its_429_and_no_other_turn_does(self, sim):
+        n429 = sum(s["a"].get("http.response.status_code") == 429 for s in sim.spans)
+        assert n429 == sum(t[4] == "provider_429_retry" for c in sim.convs for t in c["turns"]) > 5
 
     def test_every_outcome_occurs(self, sim):
         assert {t[4] for c in sim.convs for t in c["turns"]} == {o for o, _ in catalog.OUTCOMES}
@@ -584,6 +599,36 @@ class TestCustomers:
         assert len({c["name"] for c in make_customers(MAX_CUSTOMERS)}) == MAX_CUSTOMERS
         with pytest.raises(ValueError, match="only 480 different names"):
             make_customers(MAX_CUSTOMERS + 1)
+
+
+    def test_a_confirmed_trade_change_shows_in_the_next_pending_trades_list(self):
+        """A customer who only does trades: list, change, confirm, list again. The second list names the confirmed quantity."""
+        cust = make_customers(1)[0]
+        cust["trades"] = [{"id": 1, "side": "buy", "symbol": "ABC", "quantity": 20}]
+        cust["pref"] = {k: (1 if k == "trades" else 1e-9) for k in catalog.START_FLOWS}
+        checked = 0
+        for seed in range(300):
+            R.seed(seed)
+            conv = build_conv(cust, START)
+            intents = [t[2] for t in conv["turns"]]
+            if intents != ["pending trades", "change trade", "confirm trade", "pending trades"] or not {conv["turns"][2][4], conv["turns"][3][4]} <= set(APPLIED_OUTCOMES):
+                continue
+            quantity = conv["change"][1]
+            assert conv["trades"][0]["quantity"] == quantity and f"buy {quantity} ABC" in conv["turns"][3][6]
+            checked += 1
+        assert checked >= 3
+
+    def test_no_customer_has_two_conversations_at_once(self):
+        """A pool of 30 people for a busy day: the same person is drawn again within minutes, so a draw must skip people who are still in a conversation."""
+        R.seed(3)
+        convs = generate(START, START + 6 * 60 * MIN, 1500, 3, ncust=30)
+        by_cust = defaultdict(list)
+        for c in convs:
+            by_cust[c["cust"]["id"]].append((c["turns"][0][0], c["turns"][-1][1]))
+        assert len(convs) > 100 and len(by_cust) == 30
+        for spans in by_cust.values():
+            spans.sort()
+            assert all(a_end <= b_start for (_, a_end), (b_start, _) in zip(spans, spans[1:]))
 
 
 class TestSchedule:
