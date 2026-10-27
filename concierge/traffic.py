@@ -20,7 +20,7 @@ def schedule(start, endt, per_day):
     et, hw, out, slot = ZoneInfo("America/New_York"), hour_weights(), [], 10 * MIN
     day_f = {}
     t = start
-    while t < endt - 15 * MIN - DB_OUTLIVE_S[1] * 10**9:  # leave room for the last conversation to finish, and for a DB query that outlives a timed-out tool
+    while t + slot <= endt - 15 * MIN - DB_OUTLIVE_S[1] * 10**9:  # a conversation starts up to one slot after t; leave room for it to finish, and for a DB query that outlives a timed-out tool
         local = dt.datetime.fromtimestamp(t / 1e9, et)
         key = local.date()
         if key not in day_f:
@@ -59,9 +59,14 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None)
     convs = []
     while True:
         picks = runaway_picks(times, start, endt)
+        busy = {}  # customer id -> end of the customer's latest conversation; nobody starts a conversation while another one of theirs is running
         for i, ts in enumerate(times):
-            c = R.choices(customers, [x["habit"] for x in customers])[0]
+            free = [x for x in customers if busy.get(x["id"], 0) <= ts]
+            if not free:
+                continue
+            c = R.choices(free, [x["habit"] for x in free])[0]
             convs.append(build_conv(c, ts, i in picks))
+            busy[c["id"]] = convs[-1]["turns"][-1][1]
         if sum(len(v["turns"]) for v in convs) >= min_turns:
             return convs
         times = schedule(start, endt, per_day)  # self-test only: keep going until enough turns

@@ -7,7 +7,7 @@ random seed (printed, and recorded in runs.log), and applies the story beats of 
 """
 import argparse
 
-from common import runlog
+from common import env, guards, runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import cli
 
@@ -19,19 +19,24 @@ def main(argv=None):
     ap.add_argument("--per-day", type=float, default=250, help="conversations on an average weekday")
     ap.add_argument("--seed", type=int, help="day i uses seed + i (default: every day draws its own fresh random seed, recorded in runs.log)")
     ap.add_argument("--customer-seed", type=int, default=1)
-    ap.add_argument("--env-name")
+    ap.add_argument("--env-name", help="optional: must be the environment of SIM_HONEYCOMB_API_KEY (see concierge --help)")
+    ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a day that starts longer ago than this (default %(default)s)")
     ap.add_argument("--no-story", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    env.load_env()
+    _, env_name = guards.target("SIM_HONEYCOMB_API_KEY", a.env_name, send=not a.dry_run)
     start, total, sent = parse_utc(a.start), [0, 0, 0, 0], []
     for i in range(a.days):
         s, e = start + i * 24 * 60 * MIN, start + (i + 1) * 24 * 60 * MIN
-        if not a.dry_run and a.env_name and runlog.find_overlap(a.env_name, s, e):
-            print(f"day {i + 1} {fmt_utc(s)}: already in runs.log, skipped")
+        if not a.dry_run and runlog.find_overlap(env_name, s, e):
+            print(f"day {i + 1} {fmt_utc(s)}: already in runs.log, skipped (a status=pending, failed or partial line there needs a look)")
             continue
-        args = ["--start", fmt_utc(s), "--hours", "24", "--per-day", str(a.per_day), "--customer-seed", str(a.customer_seed)]
+        args = ["--start", fmt_utc(s), "--hours", "24", "--per-day", str(a.per_day), "--customer-seed", str(a.customer_seed),
+                "--max-age-days", str(a.max_age_days)]
         args += [] if a.seed is None else ["--seed", str(a.seed + i)]
-        args += ["--dry-run"] if a.dry_run else ["--env-name", a.env_name or ""]
+        args += ["--dry-run"] if a.dry_run else []
+        args += ["--env-name", env_name] if env_name else []
         args += [] if a.no_story else ["--story"]
         n = cli.main(args)
         total = [x + y for x, y in zip(total, n)]

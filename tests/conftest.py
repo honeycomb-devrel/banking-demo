@@ -3,7 +3,7 @@ import socket
 
 import pytest
 
-from common import env, runlog
+from common import env, guards, runlog
 
 KEYS = ("HONEYCOMB_API_KEY", "TRADING_HONEYCOMB_API_KEY", "SIM_HONEYCOMB_API_KEY", "OTEL_EXPORTER_OTLP_ENDPOINT")
 
@@ -18,3 +18,14 @@ def isolated(monkeypatch, tmp_path):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(env, "ENV_FILE", tmp_path / "no.env")
     monkeypatch.setattr(runlog, "RUNS_LOG", tmp_path / "runs.log")
+
+
+@pytest.fixture(autouse=True)
+def honeycomb_auth(monkeypatch):
+    """Stands in for Honeycomb's answer to "which environment does this key belong to". A test key "ENV:secret" belongs to environment ENV
+    (any capitalisation); any other key is unknown to Honeycomb and refused, as a bad key would be."""
+    def env_name_of(key):
+        if ":" not in key:
+            raise SystemExit("Could not ask Honeycomb which environment the key belongs to (unknown test key).")
+        return key.split(":", 1)[0].lower()
+    monkeypatch.setattr(guards, "env_name_of", env_name_of)

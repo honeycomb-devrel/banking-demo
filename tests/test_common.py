@@ -48,6 +48,14 @@ class TestEnv:
         assert os.environ["A_EXISTING"] == "from-shell"
         monkeypatch.delenv("A_NEW"); monkeypatch.delenv("B_NEW")
 
+    def test_an_empty_variable_does_not_hide_the_env_file_value(self, tmp_path, monkeypatch):
+        f = tmp_path / ".env"
+        f.write_text("EMPTY_ONE=from-file\nSET_ONE=from-file\n")
+        monkeypatch.setenv("EMPTY_ONE", "")
+        monkeypatch.setenv("SET_ONE", "from-shell")
+        env.load_env(f)
+        assert os.environ["EMPTY_ONE"] == "from-file" and os.environ["SET_ONE"] == "from-shell"
+
     def test_missing_env_file_is_fine(self):
         env.load_env()  # conftest points ENV_FILE at a file that does not exist
 

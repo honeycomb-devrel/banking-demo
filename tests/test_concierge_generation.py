@@ -6,7 +6,8 @@ import pytest
 
 from common.timeutil import MIN, parse_utc
 from concierge import beats, catalog
-from concierge.customers import alloc, app_version, holdings, make_customers
+from concierge.conversation import APPLIED_OUTCOMES, build_conv
+from concierge.customers import MAX_CUSTOMERS, alloc, app_version, holdings, make_customers
 from concierge.runtime import LOGS, MS, R, SPANS
 from concierge.script import plan_for
 from concierge.traffic import generate, schedule
@@ -157,8 +158,22 @@ class TestOutcomes:
         info = turn_of_trace(sim)
         return [(by_trace(sim.spans)[tid], turn) for tid, (_, turn) in info.items() if turn[4] == outcome]
 
+    def test_the_api_server_span_has_a_response_status_that_matches_the_outcome(self, sim):
+        info = turn_of_trace(sim)
+        seen = set()
+        for tid, ss in by_trace(sim.spans).items():
+            (api,) = [s for s in ss if s["name"] == "POST /chat"]
+            outcome = info[tid][1][4]
+            assert api["a"]["http.response.status_code"] == (499 if outcome == "abandoned" else 200)
+            seen.add(outcome)
+        assert "abandoned" in seen and "ok" in seen
+
+    def test_a_429_outcome_always_shows_its_429_and_no_other_turn_does(self, sim):
+        n429 = sum(s["a"].get("http.response.status_code") == 429 for s in sim.spans)
+        assert n429 == sum(t[4] == "provider_429_retry" for c in sim.convs for t in c["turns"]) > 5
+
     def test_every_outcome_occurs(self, sim):
-        assert {t[4] for c in sim.convs for t in c["turns"]} == {o for o, _ in catalog.OUTCOMES}
+        assert {t[4] for c in sim.convs for t in c["turns"]} == {o for o, _ in catalog.OUTCOMES} | {catalog.RUNAWAY_OUTCOME}
 
     def test_a_tool_timeout_lasts_the_tool_limit_not_the_turn(self, sim):
         timeouts = [s for s in sim.spans if s["name"].startswith("execute_tool ") and s["a"].get("error.type") == "ToolTimeoutError"
@@ -337,12 +352,8 @@ class TestBeats:
 
 @pytest.fixture(scope="module")
 def story_sim():
-    """Three days with the runaway beat on (the normal traffic is light, to keep the run short)."""
-    beats.ACTIVE[:] = [beats.Beat("runaway", START, START + 3 * 24 * 60 * MIN, runaway=(5, 8))]
-    try:
-        return build(seed=10, hours=72, per_day=30)
-    finally:
-        beats.ACTIVE[:] = []
+    """Three plain days, no story beat (the normal traffic is light, to keep the run short). The runaway turns are part of every run."""
+    return build(seed=10, hours=72, per_day=30)
 
 
 class TestRunawayValuation:
@@ -368,19 +379,18 @@ class TestRunawayValuation:
         assert {c["runaway"]["turn"] for c in runs} >= {0, 1}                           # first, and later in the conversation
         assert any(c["runaway"]["turn"] < len(c["turns"]) - 1 for c in runs)           # the conversation goes on after the recovery
 
-    def test_the_beat_gates_the_scenario_and_the_story_has_it(self, story_sim):
-        assert any(b.runaway for b in beats.STORY)
-        assert self.runs(story_sim)
-        plain = build(seed=9, hours=24, per_day=30)  # no beat active
-        assert not [c for c in plain.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
-        assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}  # the plain-run outcome check stays as it is
+    def test_a_plain_run_has_them_and_a_beat_can_only_change_the_rate(self, story_sim, monkeypatch):
+        assert self.runs(story_sim)                                               # no --story, no beat: still there
+        assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}    # not a random outcome: only the rate below starts them
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("off", START, START + 24 * 60 * MIN, runaway=(0, 0))])
+        off = build(seed=9, hours=24, per_day=30)                                 # what --runaway 0-0 does
+        assert not [c for c in off.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
 
-    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_20(self):
-        day = 24 * 60 * MIN
-        t = parse_utc("2026-08-21T04:00Z")
-        while t < parse_utc("2026-10-21T04:00Z"):
-            assert next((b.runaway for b in beats.STORY if b.start <= t < b.end and b.runaway), None) == (5, 8), t
-            t += day
+    def test_the_rate_is_5_to_8_a_day_at_any_time_and_no_story_beat_dates_it(self):
+        """The runaway turns are not a dated story: a date past the last story beat, or long before the first, has the same rate."""
+        for day in ("2020-01-01", "2025-01-06", "2026-08-20", "2026-10-21", "2026-10-27", "2031-06-01"):
+            assert beats.runaway_per_day(parse_utc(f"{day}T12:00Z")) == (5, 8), day
+        assert not any(b.runaway for b in beats.STORY)
 
     def test_the_whole_run_passes_the_validator(self, story_sim):
         assert validate(story_sim.spans, story_sim.logs, story_sim.lo, story_sim.hi) == []
@@ -536,7 +546,8 @@ class TestRunawayValuation:
         assert max(len(v.encode()) for s in story_sim.spans for v in s["a"].values() if isinstance(v, str)) <= catalog.MAX_ATTR_CHARS
 
     def test_ordinary_turns_stay_far_below_the_limit(self, sim):
-        assert max(s["a"]["gen_ai.usage.input_tokens"] for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"]) < catalog.CONTEXT_LIMIT_TOKENS / 4
+        ordinary = [s for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"] and s["a"].get("app.scenario") != catalog.RUNAWAY_OUTCOME]
+        assert ordinary and max(s["a"]["gen_ai.usage.input_tokens"] for s in ordinary) < catalog.CONTEXT_LIMIT_TOKENS / 4
 
 
 class TestCustomers:
@@ -578,6 +589,43 @@ class TestCustomers:
         assert len({c["name"] for c in cust}) == 200
         assert len({c["id"] for c in cust}) == 200
 
+    def test_the_number_of_customers_is_limited_by_the_number_of_names(self):
+        R.seed(14)
+        assert MAX_CUSTOMERS == 480
+        assert len({c["name"] for c in make_customers(MAX_CUSTOMERS)}) == MAX_CUSTOMERS
+        with pytest.raises(ValueError, match="only 480 different names"):
+            make_customers(MAX_CUSTOMERS + 1)
+
+
+    def test_a_confirmed_trade_change_shows_in_the_next_pending_trades_list(self):
+        """A customer who only does trades: list, change, confirm, list again. The second list names the confirmed quantity."""
+        cust = make_customers(1)[0]
+        cust["trades"] = [{"id": 1, "side": "buy", "symbol": "ABC", "quantity": 20}]
+        cust["pref"] = {k: (1 if k == "trades" else 1e-9) for k in catalog.START_FLOWS}
+        checked = 0
+        for seed in range(300):
+            R.seed(seed)
+            conv = build_conv(cust, START)
+            intents = [t[2] for t in conv["turns"]]
+            if intents != ["pending trades", "change trade", "confirm trade", "pending trades"] or not {conv["turns"][2][4], conv["turns"][3][4]} <= set(APPLIED_OUTCOMES):
+                continue
+            quantity = conv["change"][1]
+            assert conv["trades"][0]["quantity"] == quantity and f"buy {quantity} ABC" in conv["turns"][3][6]
+            checked += 1
+        assert checked >= 3
+
+    def test_no_customer_has_two_conversations_at_once(self):
+        """A pool of 30 people for a busy day: the same person is drawn again within minutes, so a draw must skip people who are still in a conversation."""
+        R.seed(3)
+        convs = generate(START, START + 6 * 60 * MIN, 1500, 3, ncust=30)
+        by_cust = defaultdict(list)
+        for c in convs:
+            by_cust[c["cust"]["id"]].append((c["turns"][0][0], c["turns"][-1][1]))
+        assert len(convs) > 100 and len(by_cust) == 30
+        for spans in by_cust.values():
+            spans.sort()
+            assert all(a_end <= b_start for (_, a_end), (b_start, _) in zip(spans, spans[1:]))
+
 
 class TestSchedule:
     def starts(self, days=14, per_day=300, seed=5):
@@ -610,7 +658,14 @@ class TestSchedule:
         end = START + 6 * 60 * MIN
         starts = schedule(START, end, 400)
         assert starts == sorted(starts)
-        assert START <= starts[0] and starts[-1] < end - 10 * MIN  # 20 min margin (15 min for the conversation, 5 for a DB query that outlives a timeout) minus up to 10 min of jitter inside a slot
+        assert START <= starts[0] and starts[-1] < end - 20 * MIN  # 15 min for the conversation, 5 for a DB query that outlives a timeout
+
+    def test_the_margin_also_holds_when_the_window_is_not_a_whole_number_of_slots(self):
+        """A start is up to one 10 min slot after its slot's first minute; the last slot must still leave the full margin."""
+        end = START + 6 * 60 * MIN + 5 * MIN
+        for seed in range(30):
+            R.seed(seed)
+            assert max(schedule(START, end, 2000)) < end - 20 * MIN
 
 
 class TestScript:

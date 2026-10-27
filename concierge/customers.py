@@ -5,7 +5,12 @@ from .catalog import CARRIERS, DEVICES, FIRST, LAST, RELEASES, START_FLOWS, SYMB
 from .runtime import R, ln
 
 
+MAX_CUSTOMERS = len(FIRST) * len(LAST)  # every customer has a different name
+
+
 def make_customers(n):
+    if n > MAX_CUSTOMERS:
+        raise ValueError(f"{n} customers asked for, but there are only {MAX_CUSTOMERS} different names")
     out, used = [], set()
     while len(out) < n:
         name = f"{R.choice(FIRST)} {R.choice(LAST)}"

@@ -13,28 +13,73 @@ stores. All truck plazas are acquired by Frontier Fleet Acquiring, so the slow
 traces show several fleet customers behind the same acquirer.
 """
 import math, random
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
-from opentelemetry.sdk.resources import Resource
+from collections import defaultdict
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.trace import SpanKind, set_span_in_context, Status, StatusCode
 
-from common.env import otlp_url, require_key
+from common.env import otlp_url
+from common.send import send_all
+from common.timeutil import MIN, fmt_utc
 
 VERSION = "2026.10.3"  # keep constant across runs
 ROOT_SERVICES = {"pos-terminal", "checkout-web"}
 ISSUER_BUDGET_MS = 4000
 ACQUIRER_TIMEOUT_MS = 30000
+MAX_SPAN = 10 * MIN
 
 providers = {}
 RUN_ID = None
 EXPORTER = None  # tests: one in-memory exporter that receives the spans of every service
+CHECK = None     # a real run: the Checker that every service reports to
+
+
+class Checker(SpanProcessor):
+    """Offline checks (OBJECTIVES O3, the part that applies here) and the root spans a real run exports. Only roots are exported; every other
+    span is checked when its trace completes and then dropped, so a long run keeps one span per trace in memory.
+
+    Checked: every span that starts also ends (with an explicit end time), no span ends before it starts or lasts over 10 min, no child
+    starts before its parent. Not checked: that a child ends inside its parent. A timed-out acquirer ends its span at 30 s while the issuer
+    gateway answers later; those children are never exported."""
+
+    def __init__(self):
+        self.roots, self.errors, self.open, self.live = [], [], defaultdict(list), 0
+
+    def on_start(self, span, parent_context=None):
+        self.live += 1
+
+    def on_end(self, span):
+        self.live -= 1
+        trace = self.open[span.context.trace_id]
+        trace.append(span)
+        if span.parent is not None:
+            return
+        del self.open[span.context.trace_id]
+        by_id = {s.context.span_id: s for s in trace}
+        for s in trace:
+            if s.end_time is None or s.end_time < s.start_time or s.end_time - s.start_time > MAX_SPAN:
+                self.errors.append(f"R1 {s.name}: bad duration")
+            elif s.parent is not None and (s.parent.span_id not in by_id or s.start_time < by_id[s.parent.span_id].start_time):
+                self.errors.append(f"R2 {s.name}: parent missing or starts after the child")
+        self.roots.append(span)
+
+    def result(self, windows):
+        """(root spans, error strings) once all traces are built. Each root must start inside one of the `windows` [start, end) (epoch ns)."""
+        errs = list(self.errors)
+        if self.live:
+            errs.append(f"R1 {self.live} spans were started and never ended")
+        errs += [f"R1 {s.name}: starts outside the window at {fmt_utc(s.start_time)}" for s in self.roots
+                 if not any(lo <= s.start_time < hi for lo, hi in windows)]
+        return self.roots, errs
 
 
 def init(run_id, exporter=None):
-    """Start a run. With no exporter, root spans go to Honeycomb (needs HONEYCOMB_API_KEY)."""
-    global RUN_ID, EXPORTER
+    """Start a run. With an exporter (tests), every span of every service goes to it. Without one, a Checker keeps the root spans for finish()."""
+    global RUN_ID, EXPORTER, CHECK
     RUN_ID, EXPORTER = run_id, exporter
+    CHECK = None if exporter else Checker()
     providers.clear()
 
 
@@ -43,20 +88,30 @@ def tracer(svc):
         p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": VERSION,
                                                      "deployment.environment.name": "production",
                                                      "run.id": RUN_ID}))
-        if EXPORTER is not None:
-            p.add_span_processor(SimpleSpanProcessor(EXPORTER))
-        elif svc in ROOT_SERVICES:  # child spans are built for timing but not exported
-            exporter = OTLPSpanExporter(endpoint=otlp_url("traces"),
-                                        headers={"x-honeycomb-team": require_key("HONEYCOMB_API_KEY")})
-            p.add_span_processor(BatchSpanProcessor(exporter, max_queue_size=300_000, max_export_batch_size=512,
-                                                    schedule_delay_millis=200))
+        p.add_span_processor(SimpleSpanProcessor(EXPORTER) if EXPORTER is not None else CHECK)
         providers[svc] = p
     return providers[svc].get_tracer(svc)
 
 
-def shutdown():
-    for p in providers.values():
-        p.shutdown()
+def finish(windows):
+    """After the last emit(): the root spans of the run, once the offline checks have passed. Exits with the errors if one fails, before
+    anything is sent."""
+    roots, errs = CHECK.result(windows)
+    if errs:
+        print(f"VALIDATION FAILED ({len(errs)}):")
+        for e in errs[:20]:
+            print("  ", e)
+        raise SystemExit(1)
+    return roots
+
+
+def send(roots, key):
+    """Export the root spans in batches of 500. Raises SendError at the first batch Honeycomb does not accept."""
+    exporter = OTLPSpanExporter(endpoint=otlp_url("traces"), headers={"x-honeycomb-team": key})
+    try:
+        send_all([(exporter, roots)])
+    finally:
+        exporter.shutdown()
 
 
 rng = random.Random(5150)  # catalog seed; scripts reseed for traffic after import
@@ -64,7 +119,8 @@ def ln(median, sigma): return median * math.exp(rng.gauss(0, sigma))
 
 
 def pick(options, w=1):
-    r, acc = rng.random(), 0
+    """One option at random. The weights are at option[w]; they need not add up to 1 (pick(PLATFORMS[1:], 2) adds up to .75)."""
+    r, acc = rng.random() * sum(o[w] for o in options), 0
     for o in options:
         acc += o[w]
         if r < acc: return o

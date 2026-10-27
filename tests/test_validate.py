@@ -56,6 +56,15 @@ class TestR1Timing:
         assert rules(good_trace(t0=0), hi=999 * MS) == ["R1"]
 
 
+    def test_log_record_must_be_inside_the_window_on_both_sides(self):
+        """An evaluation record or a feedback event stamped after the window end would land in the next day's window."""
+        record = lambda ts: [log({"gen_ai.evaluation.name": "relevance"}, ts=ts)]
+        assert rules(good_trace(), record(0)) == [] and rules(good_trace(), record(HOUR)) == []      # both edges are inside
+        assert rules(good_trace(), record(HOUR + 1)) == ["R1"]
+        assert rules(good_trace(), record(5), lo=10) == ["R1"]
+        assert rules(good_trace(), record(None)) == ["R1"]
+
+
 class TestR2ParentChild:
     def test_child_starts_before_parent(self):
         t = good_trace(); t[3]["start"] = t[2]["start"] - 1
@@ -198,19 +207,23 @@ class TestR9EveryAgentAnswers:
         assert rules(self.agent(**{"app.scenario": "timeout"})) == ["R9"]
 
 
+def log(a=None, body="", ts=HOUR // 2):
+    return {"ts": ts, "a": a or {}, "body": body}
+
+
 class TestR7R8Logs:
     @pytest.mark.parametrize("op", ["invoke_agent", "chat", "execute_tool"])
     def test_log_record_must_not_look_like_an_agent_operation(self, op):
-        assert rules(good_trace(), [{"a": {"gen_ai.operation.name": op}, "body": ""}]) == ["R7"]
+        assert rules(good_trace(), [log({"gen_ai.operation.name": op})]) == ["R7"]
 
     def test_evaluation_log_without_an_operation_is_fine(self):
-        log = {"a": {"gen_ai.evaluation.name": "relevance"}, "body": "relevance: pass (0.9)"}
-        assert rules(good_trace(), [log]) == []
+        logs = [log({"gen_ai.evaluation.name": "relevance"}, "relevance: pass (0.9)")]
+        assert rules(good_trace(), logs) == []
 
     @pytest.mark.parametrize("where", ["span", "log attribute", "log body"])
     @pytest.mark.parametrize("word", ["moov", "MOOV Inc"])
     def test_forbidden_word_anywhere_in_telemetry(self, where, word):
-        t, logs = good_trace(), [{"a": {}, "body": ""}]
+        t, logs = good_trace(), [log()]
         if where == "span":
             t[3]["a"]["note"] = word
         elif where == "log attribute":

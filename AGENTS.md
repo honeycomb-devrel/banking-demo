@@ -15,6 +15,7 @@ and `OBJECTIVES.md` for the task list. Do the next open objective unless told ot
 - Query Honeycomb with the `honeycomb-mcp` tools. Do not use the Dogfood, Kibble or Prod servers.
 - Environments: `ai-in-finance` (card-auth, key `HONEYCOMB_API_KEY`), `trading-system-app` (real app, key `TRADING_HONEYCOMB_API_KEY`),
   and the new simulation environment (key `SIM_HONEYCOMB_API_KEY`). Do not send simulated data to `trading-system-app`.
+- Honeycomb sends data to the environment its API key belongs to. Environment names typed or stored next to a key carry no authority: take the name from the key (`common/guards.env_name_of`).
 - Append one line per backfill to `runs.log`. Include the environment name for new runs.
 - Run long sends with `amp orb service start`, not `nohup` or `&`.
 - Track work in GitHub Issues (`gh issue`), not Linear.

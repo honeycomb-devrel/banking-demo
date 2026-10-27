@@ -13,12 +13,12 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | Path | What it does | Status |
 | --- | --- | --- |
 | `card_auth/` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. `model.py` is the shared model, `baseline.py` and `outliers.py` are the command lines. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
-| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R9, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use. After the last `env-reset` (2026-10-21T02:38Z) `simulated-ai-in-finance-demo` holds only 2026-10-13T04:00Z..10-20T04:00Z (seven day runs, see `runs.log`); everything sent before the reset is gone, including the earlier month and the 09-22..10-06 weeks. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
+| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R9, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use. After the last `env-reset` (2026-10-21T02:38Z) `simulated-ai-in-finance-demo` holds only 2026-10-13T04:00Z..10-21T04:00Z (eight day runs, see `runs.log`: seven sent on 2026-10-21 and 10-20..10-21 sent on 2026-10-27); everything sent before the reset is gone, including the August month and the 09-22..10-06 weeks. Honeycomb drops each event about 60 days after its timestamp, so the oldest day (10-13) expires around 12-12. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
 | `tools/emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. Run with `python3 -m tools.emit_trading_evals <target>`. | In use. Fixed, see "Known pitfalls". |
-| `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`). | In use. |
+| `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`), the checks before a send (`guards.py`), batched export (`send.py`). | In use. |
 | `legacy/` | Earlier versions and one-off stories of the card-auth demo (`card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py`) and the one-message-per-trace Concierge prototype (`concierge_traffic.py`, not the shape of the real app, see below). Run as `python3 -m legacy.<name>`. Most have no `--dry-run` and send as soon as they run. | Legacy. Keep for reference. No tests. |
 | `tests/` | The test suite. See "Tests". | In use. |
-| `runs.log` | One line per backfill sent. Used to find free time windows. | Append only. |
+| `runs.log` | One line per backfill sent. Used to find free time windows. A line ending in `status=pending`, `failed` or `partial` is a send that did not finish (see "Rules for every script"); it blocks its window like a finished one. | Append only, except that a `pending` line is replaced when its send ends. |
 | `.agents/setup`, `.agents/resume` | Orb setup (pip install, import check) and `.env` creation from orb secrets. | See "Orb setup". |
 | `OBJECTIVES.md` | Planned work, in order, with acceptance checks. | Start here for the next task. |
 
@@ -35,9 +35,9 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R9 and `collect()`. |
-| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
-| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, runaway valuations on every day up to 10-20, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. |
-| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
+| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log` (the line holds `seed=`, `customer_seed=`, `customers=`, `per_day=`, `story=` and `runaway=`, so a run can be rebuilt from it). `--customers` is at most 480 (the number of different names). `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. The runaway valuation conversations are not a beat: every run has them, see below (`RUNAWAY_PER_DAY`). |
+| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14` (the environment comes from the key; `--env-name` may repeat it): one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
 
 ## Tests
 
@@ -53,10 +53,10 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 | --- | --- |
 | `test_validate.py` | Each rule R1-R9 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
 | `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned, runaway, agent bug); one error chain per timeout and the tagged DB span that outlives it; hang-up lengths and the server spans that end after the client; the conversation id only on agent and model spans; evaluation records and feedback events are stamped at the end of the span they belong to and follow the outcome; customers, app versions and the volume shape. |
-| `test_concierge_cli.py` | The guards before a send (1 h rule, `--env-name`, key, never `trading-system-app`, no overlap with `runs.log`), what is written to `runs.log`, and that a rejected batch stops the run. |
-| `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, and both command lines. |
-| `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span. |
-| `test_common.py` | UTC parsing, `.env` loading, endpoint, and `runs.log` overlap rules. |
+| `test_concierge_cli.py` | The guards before a send (1 h rule, age limit, key, never `trading-system-app` in any capitalisation, no overlap with `runs.log`, also as a dry-run warning), what is written to `runs.log`, and that a rejected or half-sent batch leaves a `failed` or `partial` line that still blocks the window. |
+| `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, the offline checks, the platform weights of `pick`, and both command lines with the same guards as the Concierge. |
+| `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span; an unknown flag sends nothing; a send is logged and not repeated by accident. |
+| `test_common.py` | UTC parsing, `.env` loading (an empty variable does not hide the file), endpoint, and `runs.log` overlap rules. |
 
 GitHub Actions (`.github/workflows/tests.yml`) runs the same `pytest` on every pull request and on pushes to `main`.
 
@@ -65,7 +65,7 @@ passing case and a failing case in `test_validate.py`.
 
 ### Runaway valuation scenario (issue #2)
 
-A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) picks 5-8 of the ordinary conversations of each 24 h at random. In each
+Every run, with or without `--story`, on any date, picks 5-8 of the ordinary conversations of each 24 h at random (`beats.RUNAWAY_PER_DAY`; a window shorter than 24 h gets its share, so 6 h get 1-2). It is a failure mode of the app that never goes away, not a dated story. In each
 one the customer asks, at a flow boundary (first, later, or last), "what is each of my investments worth?"; before and after it the conversation
 is as usual (up to 6 turns). The valuation turn is the runaway turn. The Concierge asks `PortfolioSpecialist` about the customer's account
 (`ACC-nnnnnnnn`, stable per customer). The specialist only has `list_assets(account_id)` and `get_asset_valuation(account_id, asset_id)`.
@@ -89,11 +89,11 @@ at most a few ms after its last cycle, so it lives as long as its children (rule
 | Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
 | Duration | 30-60 s; the app waits (streamed request). R1 caps any span at 10 min. | |
 
-- Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
+- Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`: the random outcome draw never picks them. Only the runaway pick above starts them.
   Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent`,
   `execute_event_loop_cycle` and `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`). No prompt caching is simulated (`cache_read` is 0).
-- `--runaway 12-16` picks that many conversations per 24 h in any window, also without `--story` (the story beat only covers 2026-08-21T04:00Z..10-21T04:00Z). Used for trial runs in free windows.
+- `--runaway 12-16` replaces the normal 5-8 per 24 h in this run (for a trial); `--runaway 0-0` switches the runaway conversations off. The `runs.log` line records `runaway=default` or the value given.
 - The dry run prints each conversation with a runaway turn (which turn of how many): asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
 
 ### Outcomes and the one-error rule (issue #15)
@@ -274,6 +274,8 @@ cp .env-example .env                           # then fill in the keys; never co
 | `SIM_HONEYCOMB_API_KEY` | Ingest key for the simulation environment `simulated-ai-in-finance-demo` (O0, done). Project secret; `.agents/resume` writes it to `.env`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Default `https://api.honeycomb.io`. EU: `https://api.eu1.honeycomb.io`. |
 
+Honeycomb sends data to the environment its key belongs to, so the scripts ask Honeycomb (read-only `GET /1/auth`) which environment a key belongs to and use that name, in lower case, for `runs.log` (`env=`), the overlap guard and the `trading-system-app` check. `--env-name` is optional and may only repeat it; a typo is an error. A dry run works without a key (it then uses `--env-name` for the overlap check). A variable that is set but empty counts as not set.
+
 ## Orb setup
 
 - `.agents/setup` unshallows the git clone, installs `requirements.txt` and `requirements-dev.txt`, and checks that the OTel imports work (including the in-memory span exporter that offline checks use).
@@ -287,7 +289,9 @@ cp .env-example .env                           # then fill in the keys; never co
 
 - Never print or commit an API key.
 - Never put "moov" in telemetry.
-- Backfill windows end at least 1 h before now. Never send into a window that already has data in the same environment.
+- Backfill windows end at least 1 h before now and start at most 30 days ago (`--max-age-days N` raises the limit). Honeycomb keeps about 60 days; events up to 30 days old were tested, older ones never (see "Future-dated events"), and Honeycomb gives no error when it drops one. Never send into a window that already has data in the same environment.
+- `concierge`, `concierge.backfill`, `card_auth.baseline`, `card_auth.outliers` and `tools.emit_trading_evals` write a `status=pending` line to `runs.log` before the first batch goes out. When every batch is accepted the line is replaced by the plain line; when one is rejected it is replaced by `status=failed batches=N/M` (nothing was accepted before it) or `status=partial batches=N/M`. A failed batch may still have reached Honeycomb (a timeout after it accepted the data looks the same), and a killed process leaves its `pending` line, so all three block their window. Look in Honeycomb, then fix `runs.log` by hand (delete the line, or `env-reset` the environment) before you send that window again.
+- The card-auth scripts build every trace in memory, run the offline checks (end time present, end not before start, at most 10 min, child not before its parent, root inside the window), and send the root spans through the same batched export as the Concierge; a rejected batch is an error, not a log line. `card_auth.outliers` lines carry `window=` (one window per spike, joined by commas) and may sit on a baseline window, but not on an earlier outliers run.
 - If a Honeycomb environment is deleted and created again, record it before the next send: `python3 -c "from common import runlog; runlog.reset_env('NAME')"`. Runs for that `env=` before the `env-reset` line stop counting as data (the overlap guard ignores them). Honeycomb keeps about 60 days, so a rebuild starts at most 60 days back.
 - Keep `service.version` and `deployment.environment.name` fixed within a dataset, except where a deploy is part of the story.
 - Always run `--dry-run` first and read the plan.
