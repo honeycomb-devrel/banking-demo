@@ -78,14 +78,14 @@ def length(name):
     return max(hi for _, hi, _ in STORIES[name].parts)
 
 
-def play(name, at):
-    """The beats of story `name` when it begins at `at` (epoch ns)."""
+def play(name, at, stretch=1.0):
+    """The beats of story `name` when it begins at `at` (epoch ns). stretch: every offset times this (a showcase squeezes the story to fit)."""
     out = []
     for lo, hi, kw in STORIES[name].parts:
         kw = dict(kw)
         if kw.get("version") == "latest":
             kw["version"] = [v for v, day in RELEASES if parse_utc(day) <= at][-1]  # RELEASES starts in 2000
-        out.append(Beat(name, at + int(lo * HOUR), at + int(hi * HOUR), **kw))
+        out.append(Beat(name, at + int(lo * HOUR * stretch), at + int(hi * HOUR * stretch), **kw))
     return out
 
 
@@ -115,6 +115,39 @@ def begins(name, seed, lo, hi):
     senior = [u for other in list(STORIES)[:list(STORIES).index(name)] for u in _raw(other, seed, lo - reach - APART, hi + APART)]
     keep = [t for t in mine if not any(t - reach < s < t for s in mine) and not any(abs(u - t) < APART for u in senior)]
     return [t for t in keep if t + reach > lo]
+
+
+SHOWCASE_FILL = .75      # share of a showcase window that the stories fill; the rest is random gaps between them
+SHOWCASE_FLOOR = 2 * MIN  # no story is squeezed below this, so the short ones stay visible in a short window
+
+
+def showcase(names, seed, lo, hi):
+    """Every story in `names` once, one after another over the window from lo to hi, for a short run that shows them all. The window sets the
+    scale: one factor k (at most 1: a long window gives room, it does not stretch a story) shrinks every story (all offsets, so a two-phase story keeps its proportions and a 72 h story stays 29 times as long as
+    a 2.5 h one), chosen so the stories fill SHOWCASE_FILL of the window. A story is never shorter than SHOWCASE_FLOOR; if that is needed, the
+    others give up the time. A day of window shows far more of each arc than an hour does. The order is shuffled by the seed and the rest of
+    the window is split into random gaps. Returns (name, begin, stretch) in time order; play(name, begin, stretch) gives the beats."""
+    rng = random.Random(f"{seed}:showcase")
+    order = list(names)
+    rng.shuffle(order)
+    real = {n: length(n) * HOUR for n in order}
+    budget, floored = SHOWCASE_FILL * (hi - lo), set()
+    while True:
+        k = min(1.0, (budget - len(floored) * SHOWCASE_FLOOR) / sum(real[n] for n in order if n not in floored))   # never longer than the real story
+        more = {n for n in order if n not in floored and k * real[n] < SHOWCASE_FLOOR}
+        if not more:
+            break
+        floored |= more
+    dur = {n: SHOWCASE_FLOOR if n in floored else k * real[n] for n in order}
+    cuts = sorted(rng.random() for _ in order)                    # the free time, split into len(order) gaps (one before each story)
+    free = (hi - lo) - sum(dur.values())
+    gaps = [(c - p) * free for p, c in zip([0] + cuts[:-1], cuts)]
+    out, t = [], lo
+    for n, g in zip(order, gaps):
+        t += int(g)
+        out.append((n, t, dur[n] / real[n]))
+        t += int(dur[n])
+    return out
 
 
 def plan(specs, seed, lo, hi):

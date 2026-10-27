@@ -364,6 +364,44 @@ class TestStorySchedule:
         assert rate(-0.01) == 0 and rate(0) == rate(10.99) == .1 and rate(11) == rate(34.99) == .05 and rate(35) == 0
 
 
+class TestShowcase:
+    """--showcase: every story once, one after another, the window sets the scale."""
+    LO = parse_utc("2026-09-01T00:00Z")
+
+    def plan(self, hours, seed=3, names=None):
+        return beats.showcase(names or list(beats.STORIES), seed, self.LO, self.LO + int(hours * beats.HOUR))
+
+    @pytest.mark.parametrize("hours", [1, 6, 24, 168, 1000])
+    def test_every_story_plays_once_inside_the_window_and_never_overlaps_another(self, hours):
+        plays = self.plan(hours)
+        assert sorted(n for n, _, _ in plays) == sorted(beats.STORIES)
+        end = self.LO + int(hours * beats.HOUR)
+        for (n, t, k), (n2, t2, _) in zip(plays, plays[1:]):
+            assert t + beats.length(n) * k * beats.HOUR <= t2 + 1, (n, n2)
+        n, t, k = plays[-1]
+        assert self.LO <= plays[0][1] and t + beats.length(n) * k * beats.HOUR <= end + 1
+
+    def test_a_longer_window_gives_every_story_a_longer_arc_up_to_its_real_length(self):
+        def scale(hours): return {n: beats.length(n) * k for n, _, k in self.plan(hours)}
+        short, day, week, huge = scale(1), scale(24), scale(168), scale(1000)
+        assert all(short[n] < day[n] < week[n] for n in short if short[n] > 2 / 60 + 1e-9)    # an arc grows with the window
+        assert all(abs(huge[n] - beats.length(n)) < 1e-6 for n in huge)                     # at most the real length: 1000 h do not stretch a story
+        assert all(abs(day[n] / day["market-sell-off"] - beats.length(n) / 3) < 1e-6 for n in day if day[n] > 2 / 60 + 1e-9 and day["market-sell-off"] > 2 / 60)   # one factor, same ratios
+
+    def test_no_story_is_shorter_than_the_floor_and_the_two_phases_keep_their_proportions(self):
+        for n, t, k in self.plan(1):
+            assert beats.length(n) * k * 60 >= 2 - 1e-9
+        play = beats.play("portfolio-specialist-totals-bug", 0, stretch=.01)
+        assert (play[1].start - play[0].start) / (play[0].end - play[0].start) == pytest.approx(1)      # phase two begins where phase one ends
+        assert (play[1].end - play[1].start) / (play[0].end - play[0].start) == pytest.approx(24 / 11, rel=1e-3)
+
+    def test_the_seed_decides_the_order_and_the_gaps_and_a_named_subset_is_enough(self):
+        a, b = self.plan(6, seed=1), self.plan(6, seed=2)
+        assert [n for n, _, _ in a] != [n for n, _, _ in b] and [t for _, t, _ in a] != [t for _, t, _ in b]
+        assert self.plan(6, seed=1) == a
+        assert [n for n, _, _ in self.plan(6, names=["market-sell-off", "app-hangs-on-send"])] in (["market-sell-off", "app-hangs-on-send"], ["app-hangs-on-send", "market-sell-off"])
+
+
 class TestBeats:
     def test_a_beat_changes_only_what_it_names_and_only_inside_its_window(self, monkeypatch):
         lo, hi = START + 2 * 60 * MIN, START + 4 * 60 * MIN

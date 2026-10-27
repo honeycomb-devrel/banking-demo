@@ -15,25 +15,32 @@ def hour_weights():
     return [x / sum(w) for x in w]  # US Eastern hour of day: daytime peak, lunch dip
 
 
-def schedule(start, endt, per_day):
-    """Conversation start times: weekday/weekend level, Eastern daytime shape, day-to-day noise, Poisson counts per 10 min."""
-    et, hw, out, slot = ZoneInfo("America/New_York"), hour_weights(), [], 10 * MIN
+def usable_end(endt):
+    """The last moment a conversation may start before a window ends: it needs 15 min to finish, and the DB query of a timed-out tool call
+    keeps running for up to DB_OUTLIVE_S[1] s after that."""
+    return endt - 15 * MIN - DB_OUTLIVE_S[1] * 10**9
+
+
+def schedule(start, endt, per_day, slot=10 * MIN, flat=False):
+    """Conversation start times: weekday/weekend level, Eastern daytime shape, day-to-day noise, Poisson counts per `slot`.
+    flat: no daytime shape (every hour as busy as the peak hour), for showcase runs of an hour or two."""
+    et, hw, out = ZoneInfo("America/New_York"), hour_weights(), []
     day_f = {}
     t = start
-    while t + slot <= endt - 15 * MIN - DB_OUTLIVE_S[1] * 10**9:  # a conversation starts up to one slot after t; leave room for it to finish, and for a DB query that outlives a timed-out tool
+    while t + slot <= usable_end(endt):  # a conversation starts up to one slot after t; leave room for it to finish, and for a DB query that outlives a timed-out tool
         local = dt.datetime.fromtimestamp(t / 1e9, et)
         key = local.date()
         if key not in day_f:
             level = {5: .55, 6: .5, 0: 1.05, 4: .9}.get(key.weekday(), 1.0)
-            day_f[key] = level * math.exp(R.gauss(0, .12))
-        lam = per_day * day_f[key] * hw[local.hour] / 6 * beats.volume(t + slot // 2)
+            day_f[key] = 1.0 if flat else level * math.exp(R.gauss(0, .12))
+        lam = per_day * day_f[key] * (max(hw) if flat else hw[local.hour]) / (60 * MIN / slot) * beats.volume(t + slot // 2)
         n = max(0, round(R.gauss(lam, math.sqrt(lam)))) if lam > 20 else sum(1 for _ in range(60) if R.random() < lam / 60)
         out += [t + R.randrange(slot) for _ in range(n)]
         t += slot
     return sorted(out)
 
 
-def runaway_picks(times, start, endt):
+def runaway_picks(times, start, endt, at_least_one=False):
     """Indexes into `times` (conversation start times) of the conversations that get a runaway valuation request. Per 24 h block from
     `start` (a backfill day) the beat's count of conversations is drawn at random, so the runaway turns are spread over the day and fall
     inside ordinary conversations. A shorter window gets a share of the count."""
@@ -43,22 +50,24 @@ def runaway_picks(times, start, endt):
         rng = beats.runaway_per_day(lo)
         inside = [i for i, t in enumerate(times) if lo <= t < hi]
         if rng and inside:
-            picks |= set(R.sample(inside, min(len(inside), round(R.randint(*rng) * (hi - lo) / day))))
+            n = round(R.randint(*rng) * (hi - lo) / day)
+            picks |= set(R.sample(inside, min(len(inside), max(1, n) if at_least_one and rng[1] > 0 else n)))
     return picks
 
 
-def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None):
-    """pool_seed picks the customers (default: seed), so runs for different days can share the same people."""
+def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False):
+    """pool_seed picks the customers (default: seed), so runs for different days can share the same people.
+    showcase: a short window of even, dense traffic (1 min slots, no daytime shape), see beats.showcase."""
     R.seed(seed if pool_seed is None else pool_seed)
     reset_providers()
     SPANS.clear(); LOGS.clear()
     customers = make_customers(ncust)
     if pool_seed is not None:
         R.seed(seed)
-    times = schedule(start, endt, per_day)
+    times = schedule(start, endt, per_day, *((MIN, True) if showcase else ()))
     convs = []
     while True:
-        picks = runaway_picks(times, start, endt)
+        picks = runaway_picks(times, start, endt, at_least_one=showcase)
         busy = {}  # customer id -> end of the customer's latest conversation; nobody starts a conversation while another one of theirs is running
         for i, ts in enumerate(times):
             free = [x for x in customers if busy.get(x["id"], 0) <= ts]
@@ -69,5 +78,5 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None)
             busy[c["id"]] = convs[-1]["turns"][-1][1]
         if sum(len(v["turns"]) for v in convs) >= min_turns:
             return convs
-        times = schedule(start, endt, per_day)  # self-test only: keep going until enough turns
+        times = schedule(start, endt, per_day, *((MIN, True) if showcase else ()))  # self-test only: keep going until enough turns
 

@@ -116,6 +116,20 @@ def test_only_the_stories_named_play_and_no_stories_plays_none_and_the_two_optio
         cli.main([*PAST, "--no-stories", "--story", "market-sell-off", "--dry-run"])
 
 
+def test_a_showcase_plays_every_story_once_in_dense_even_traffic_and_every_story_leaves_its_mark(sent, capsys):
+    out = run_dry(capsys, "2025-01-06T00:00Z", 6, "--showcase", "--story-seed", "4", "--showcase-rate", "100")
+    assert "showcase: 8 stories one after another, story seed 4" in out and "validation passed" in out
+    assert len(re.findall(r"^  \S+ begins .*\(instead of", out, re.M)) == 8
+    convs = int(re.search(r"conversations: (\d+)", out).group(1))
+    assert 450 < convs < 700                                                      # 100 an hour for the usable 5 h 40 min, plus the market-sell-off's extra
+    outcomes = eval(re.search(r"turn outcomes: (\{.*\})", out).group(1))
+    assert {"provider_429_retry", "tool_timeout_recovered", "abandoned", "agent_bug", "context_overflow"} <= set(outcomes)   # the stories and the runaway pick all show
+    for bad in (["--no-stories"], ["--story", "market-sell-off@2025-01-06T01:00Z"]):
+        with pytest.raises(SystemExit):
+            cli.main([*PAST[:-1], "--showcase", *bad, "--dry-run"])
+    assert "showcase: 1 stories" in run_dry(capsys, "2025-01-06T00:00Z", 2, "--showcase", "--story", "market-sell-off", per_day=1)
+
+
 def test_an_unknown_story_is_refused_with_the_list_and_list_stories_prints_them(sent, capsys):
     with pytest.raises(SystemExit, match="Unknown story 'nope'. Known stories: rate-limit-afternoon"):
         cli.main([*PAST[:-1], "--story", "nope", "--dry-run"])
