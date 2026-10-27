@@ -27,6 +27,10 @@ class Beat:
     hallucination: float = None                           # chance a direct answer is scored as unsupported (absolute)
     runaway: tuple = None                                 # (min, max) runaway valuation conversations per 24 h inside the window
     agent_bug: float = 0.0                                # probability that a get_portfolio_breakdown turn hits an unhandled exception in PortfolioSpecialist (absolute)
+    bo_slow: dict = field(default_factory=dict)           # back office: "venue", "funding", "bank" or "network" -> latency factor
+    bo_fail: dict = field(default_factory=dict)           # back office: "venue_timeout", "bank_down", "ach_return", "ledger_lock", "settle_fail" -> probability per attempt (absolute)
+    stuck: tuple = ()                                     # back office: queues whose workers consume nothing until the beat ends (then they drain the backlog)
+    ambient: dict = field(default_factory=dict)           # back office: queue -> factor on the messages that other channels put on it
 
 
 RUNAWAY_PER_DAY = (5, 8)  # runaway valuation conversations per 24 h in every run, with or without --story: a failure mode that never goes away
@@ -70,6 +74,17 @@ STORIES = {
     "portfolio-specialist-totals-bug": Story("A PortfolioSpecialist release totals positions wrongly: for 11 h 10% of the get_portfolio_breakdown turns hit an "
                                              "unhandled exception in the agent's own code, then a partial fix halves that for 24 h.",
                                              [(0, 11, dict(agent_bug=.1)), (11, 35, dict(agent_bug=.05))], 14, (1, 1), hours=(16, 17), weekdays=True),
+    # back office (issue #35): the queues, workers and venues behind the confirm tools
+    "payday-sweep-burst": Story("Payday: 30 min with 60 times the usual balance changes, and the card network's program-limit check is 10 times slower. The one sweep worker cannot keep up, so the sweeps queue backs up (queue.wait_ms climbs to minutes) and drains.",
+                                [(0, .5, dict(ambient={"sweeps": 60}, bo_slow={"network": 10}))], 14, (1, 1), hours=(13, 15), weekdays=True),
+    "venue-slow-afternoon": Story("The trading venue answers 15 times slower for 2 h and times out on 25% of orders. Selling securities to fund a card purchase is slow too, so the authorization runs out of its 3 s budget and declines (51).",
+                                  [(0, 2, dict(bo_slow={"venue": 15, "funding": 3}, bo_fail={"venue_timeout": .25}))], 7, (1, 1), hours=(17, 19), weekdays=True),
+    "sweep-worker-stuck": Story("The sweep worker is stuck for 90 min: nothing is swept and the sweeps queue backs up, then it drains. Wallets stay under their floor, so more card purchases need funding (and the money-market fund is empty).",
+                                [(0, 1.5, dict(stuck=("sweeps",)))], 14, (1, 1), hours=(14, 18), weekdays=True),
+    "bank-outage-ach-returns": Story("The partner bank is down for 2 h (80% of ACH submissions fail, are retried and some go to the dead-letter queue), then 2 h of ACH returns.",
+                                     [(0, 2, dict(bo_fail={"bank_down": .8})), (2, 4, dict(bo_fail={"ach_return": .15}))], 14, (1, 1), hours=(14, 17), weekdays=True),
+    "settlement-fails-spike": Story("The 8 p.m. Eastern settlement run has many failed deliveries (25% of its chunks) and buy-ins.",
+                                    [(0, 6, dict(bo_fail={"settle_fail": .25}))], 14, (1, 1), hours=(20, 22), weekdays=True),
 }
 
 
@@ -216,6 +231,30 @@ def chat_slow(t):
 
 def hallucination(t, default):
     return next((b.hallucination for b in _at(t) if b.hallucination is not None), default)
+
+
+def bo_slow(t, key):
+    f = 1.0
+    for b in _at(t):
+        f *= b.bo_slow.get(key, 1)
+    return f
+
+
+def bo_fail(t, key, default):
+    """Chance that an attempt of a back-office operation fails in the way `key` names, at time t."""
+    return max([default] + [b.bo_fail[key] for b in _at(t) if key in b.bo_fail])
+
+
+def stuck_until(t, queue):
+    """When the workers of `queue` are back, if they are stuck at time t; else None."""
+    return max((b.end for b in _at(t) if queue in b.stuck), default=None)
+
+
+def ambient(t, queue):
+    f = 1.0
+    for b in _at(t):
+        f *= b.ambient.get(queue, 1)
+    return f
 
 
 def runaway_per_day(t):

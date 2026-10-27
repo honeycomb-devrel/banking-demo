@@ -9,7 +9,7 @@ from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.id_generator import IdGenerator
 from opentelemetry.trace import SpanKind, Status, StatusCode, TraceFlags, set_span_in_context
@@ -18,8 +18,9 @@ from .catalog import BACKEND_VERSION
 
 
 MS = 1_000_000
-CLIENT, SERVER, INTERNAL = SpanKind.CLIENT, SpanKind.SERVER, SpanKind.INTERNAL
+CLIENT, SERVER, INTERNAL, PRODUCER, CONSUMER = SpanKind.CLIENT, SpanKind.SERVER, SpanKind.INTERNAL, SpanKind.PRODUCER, SpanKind.CONSUMER
 R = random.Random(1)  # traffic randomness; reseeded in generate()
+BO = random.Random(1)  # back-office randomness (backoffice.py): a source of its own, so the conversations are the same with or without the back office
 SPANS, LOGS = InMemorySpanExporter(), InMemoryLogRecordExporter()
 
 
@@ -37,31 +38,50 @@ class Ids(IdGenerator):  # seeded, so a dry run is repeatable
     def generate_trace_id(self): return R.getrandbits(128) or 1
 
 
+class Sink(SpanExporter):
+    """Where the back-office spans go: SPANS, or a list while one process trace is built (backoffice.py keeps the trace only if it fits the window)."""
+    def __init__(self): self.held = None
+    def export(self, spans):
+        if self.held is None:
+            return SPANS.export(spans)
+        self.held += spans
+        return SpanExportResult.SUCCESS
+    def shutdown(self): pass
+
+
+SINK = Sink()
+
+
+class BoIds(IdGenerator):  # ids of the back-office spans (and of the span the confirm tools put on a queue): they never draw from R
+    def generate_span_id(self): return BO.getrandbits(64) or 1
+    def generate_trace_id(self): return BO.getrandbits(128) or 1
+
+
 _providers = {}
 RUN_ID = "run-unset"  # the CLI sets this before the first span
 
 
 def _res(attrs): return Resource.create({**attrs, "run.id": RUN_ID})
-def provider(svc):
-    if svc not in _providers:
+def provider(svc, bo=False):
+    if (svc, bo) not in _providers:
         p = TracerProvider(resource=_res({"service.name": svc, "service.version": BACKEND_VERSION,
                                           "deployment.environment.name": "production",
                                           "host.name": hashlib.md5(svc.encode()).hexdigest()[:12],
-                                          "host.arch": "arm64"}), id_generator=Ids())
-        p.add_span_processor(SimpleSpanProcessor(SPANS))
-        _providers[svc] = p
-    return _providers[svc]
+                                          "host.arch": "arm64"}), id_generator=BoIds() if bo else Ids())
+        p.add_span_processor(SimpleSpanProcessor(SINK if bo else SPANS))
+        _providers[(svc, bo)] = p
+    return _providers[(svc, bo)]
 def reset_providers(): _providers.clear()
-def tracer(svc, prov=None): return (prov or provider(svc)).get_tracer(svc)
+def tracer(svc, prov=None, bo=False): return (prov or provider(svc, bo)).get_tracer(svc)
 def logger_for(attrs, scope):
     lp = LoggerProvider(resource=_res(attrs))
     lp.add_log_record_processor(SimpleLogRecordProcessor(LOGS))
     return lp.get_logger(scope)
 
 
-def start(tr, name, kind, parent, s, attrs):
+def start(tr, name, kind, parent, s, attrs, links=None):
     return tr.start_span(name, context=set_span_in_context(parent) if parent else None, kind=kind,
-                         attributes=attrs, start_time=s)
+                         attributes=attrs, start_time=s, links=links)
 
 
 def end(sp, e, err=None, etype=None, stack=None):

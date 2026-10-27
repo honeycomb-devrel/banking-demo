@@ -3,11 +3,11 @@ import datetime as dt, math
 from zoneinfo import ZoneInfo
 
 from common.timeutil import MIN
-from . import beats
+from . import backoffice, beats
 from .catalog import DB_OUTLIVE_S
 from .conversation import build_conv
 from .customers import make_customers
-from .runtime import LOGS, R, SPANS, reset_providers
+from .runtime import BO, LOGS, R, SPANS, reset_providers
 
 
 def hour_weights():
@@ -55,10 +55,13 @@ def runaway_picks(times, start, endt, at_least_one=False):
     return picks
 
 
-def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False):
+def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False, back_office=True):
     """pool_seed picks the customers (default: seed), so runs for different days can share the same people.
-    showcase: a short window of even, dense traffic (1 min slots, no daytime shape), see beats.showcase."""
+    showcase: a short window of even, dense traffic (1 min slots, no daytime shape), see beats.showcase.
+    back_office: also build the traces behind the confirm tools and around the card account (backoffice.py). They draw from BO, never from R."""
     R.seed(seed if pool_seed is None else pool_seed)
+    BO.seed(f"backoffice:{seed}")
+    backoffice.LAST = None
     reset_providers()
     SPANS.clear(); LOGS.clear()
     customers = make_customers(ncust)
@@ -77,6 +80,8 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None,
             convs.append(build_conv(c, ts, i in picks))
             busy[c["id"]] = convs[-1]["turns"][-1][1]
         if sum(len(v["turns"]) for v in convs) >= min_turns:
+            if back_office:
+                backoffice.run(customers, convs, start, endt, per_day)
             return convs
         times = schedule(start, endt, per_day, *((MIN, True) if showcase else ()))  # self-test only: keep going until enough turns
 

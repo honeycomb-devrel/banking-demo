@@ -1,5 +1,5 @@
 """Customers with stable devices, portfolios and habits, and how they change from day to day."""
-import datetime as dt, hashlib, random, uuid
+import datetime as dt, hashlib, math, random, uuid
 
 from .catalog import CARRIERS, DEVICES, FIRST, LAST, RELEASES, START_FLOWS, SYMBOLS
 from .runtime import R, ln
@@ -79,6 +79,23 @@ def holdings(c, day):
     n = min(200, max(100, size + drift.randint(-4, 4)))
     return [{**h, "quantity": max(1, h["quantity"] + drift.randint(-2, 2)) if h["asset_class"] != "Cash" else h["quantity"],
              "price": round(h["price"] * drift.gauss(1, .02 if h["asset_class"] in ("Stocks", "Real Estate") else .002), 2)} for h in out[:n]]
+
+
+def card_account(c, day):
+    """The customer's card account: a wallet with a card (ids and traits stable per customer; `funded` customers let the broker fund trades from the
+    wallet and sweep cash to it) and the cash balances of `day`. Own random sources: the traffic source R is not touched."""
+    r, b = random.Random(f"{c['id']}:card"), random.Random(f"{c['id']}:{day}:balances")
+    ids = (f"card_{r.getrandbits(32):08x}", f"wal_{r.getrandbits(24):06x}")
+    funded, floor, target = r.random() < .35, r.choice([50, 100, 200]), r.choice([500, 1000, 2000])
+    invested = r.random() < .2     # fully invested: almost no brokerage cash, so a purchase or an order has to be paid for by selling something
+    return {"card_id": ids[0], "wallet_id": ids[1], "funded": funded, "floor": floor, "target": target,
+            "cash": round(b.lognormvariate(math.log(120 if invested else 14000), 1.0), 2), "wallet": round(b.lognormvariate(math.log(300), .9), 2),
+            "mmf": round(b.lognormvariate(math.log(400), 1.3), 2)}
+
+
+def price_of(symbol):
+    """A stable price for a symbol the back office trades."""
+    return 12 + int(hashlib.md5(symbol.encode()).hexdigest()[:6], 16) % 250
 
 
 def bullets(a): return "\n".join(f"- **{k}: {v}%**" for k, v in a.items())

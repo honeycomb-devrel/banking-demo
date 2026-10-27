@@ -4,8 +4,8 @@ from opentelemetry.trace import Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import ABANDON_MS, AGENT_BUG_ANSWER, AGENT_BUG_OUTCOME, AGENT_BUG_SPEC_ANSWER, AGENT_BUGS, AGENTS, CONTEXT_LIMIT_TOKENS, DB_OUTLIVE_S, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
-from .runtime import CLIENT, INTERNAL, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
+from .catalog import QUEUE_TOOLS, ABANDON_MS, AGENT_BUG_ANSWER, AGENT_BUG_OUTCOME, AGENT_BUG_SPEC_ANSWER, AGENT_BUGS, AGENTS, CONTEXT_LIMIT_TOKENS, DB_OUTLIVE_S, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
+from .runtime import BO, CLIENT, INTERNAL, PRODUCER, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
 from .script import asset_valuation
 
 
@@ -48,6 +48,7 @@ class Turn:
                      "app.scenario": "timeout" if outcome.startswith("tool_timeout") else RUNAWAY_OUTCOME if outcome == RUNAWAY_OUTCOME
                      else AGENT_BUG_OUTCOME if outcome == AGENT_BUG_OUTCOME else "client_abandoned" if outcome == "abandoned" else "normal"}
         self.chats = 0
+        self.ticket = None  # the confirm tool put a message on a queue: {"producer": span context, "enq": end of the producer span}
         self.open, self.loops = {}, {}  # id(agent span) -> its open cycle; id(agent span) -> [cycles, tool calls]
 
     def chat(self, svc, agent, parent, s, msgs_in, out, reason, overhead, rl=False, stall=False, slow=1.0, system=False, fail=None, in_tok=None):
@@ -296,7 +297,9 @@ class Turn:
         srv = start(tracer(svc), f"{method} {route_}", SERVER, http, s + o(1), {"http.request.method": method, "http.route": route_,
                                                                                 "app.customer.id": self.conv["cust"]["id"], **p["srv"]})
         srv_e = e - (o(1) if timeout else o(1.5))
-        db_e = srv_e - o(1)
+        queue, ticket = QUEUE_TOOLS.get(p["tool"]), p.get("ticket")   # a confirm tool that worked hands its work to a queue (issue #35); no draw from R
+        pd = min(ms(4), d // 10) if ticket else 0   # the time of the queue put, at the end of the handler
+        db_e = srv_e - o(1) - pd
         db_attrs = {"db.system.name": "postgresql", "db.operation.name": op, "db.collection.name": table, "db.query.text": stmt}
         if timeout:
             # the handler sees the caller hang up and ends with 499; the query has no statement timeout, so it runs on and ends minutes later, not as an error
@@ -310,6 +313,13 @@ class Turn:
             end(tool_sp, e, msg, "ToolTimeoutError")
             return e, (msg, "ToolTimeoutError")
         leaf(tracer(svc), f"{op} {table}", CLIENT, srv, srv.start_time + o(.5), db_e, db_attrs)
+        if ticket:
+            pub = start(tracer(svc, bo=True), f"publish {queue}", PRODUCER, srv, db_e, {
+                "messaging.system": "kafka", "messaging.destination.name": queue, "messaging.operation.type": "publish",
+                "messaging.message.id": f"msg-{BO.getrandbits(48):012x}", "messaging.kafka.message.key": self.conv["cust"]["id"],
+                "ticket.id": ticket["id"], "idempotency.key": ticket["id"], "app.customer.id": self.conv["cust"]["id"]})
+            self.ticket = {"producer": pub.get_span_context(), "enq": end(pub, db_e + pd)}
+            srv.set_attribute("ticket.id", ticket["id"])
         srv.set_attribute("http.response.status_code", 200)
         end(srv, srv_e)
         http.set_attribute("http.response.status_code", 200); end(http, e - o(.2))

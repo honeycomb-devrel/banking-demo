@@ -7,7 +7,7 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from common import env, guards, runlog
 from common.send import run_send, send_all
 from common.timeutil import MIN, fmt_utc, parse_utc
-from . import beats, runtime
+from . import backoffice, beats, runtime
 from .catalog import AGENT_BUG_OUTCOME, CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
 from .customers import MAX_CUSTOMERS
 from .runtime import LOGS, SPANS
@@ -89,6 +89,7 @@ def main(argv=None):
     ap.add_argument("--env-name", help="optional: it must be the environment SIM_HONEYCOMB_API_KEY belongs to (Honeycomb tells the name from the key); "
                     "a dry run without a key uses it for the runs.log overlap check")
     ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a window that starts longer ago than this (default %(default)s)")
+    ap.add_argument("--trees", action="store_true", help="also print one sample span tree for each back-office process")
     ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
     a = ap.parse_args(argv)
     if a.list_stories:
@@ -140,12 +141,15 @@ def main(argv=None):
     report(convs, spans, start, endt)
     report_runaway(convs)
     report_agent_bug(convs)
+    backoffice.report()
+    if a.trees:
+        backoffice.print_trees(spans)
     if errs:
         print(f"\nVALIDATION FAILED ({len(errs)}):")
         for e in errs[:20]:
             print("  ", e)
         raise SystemExit(1)
-    print("\nvalidation passed (rules R1-R9)")
+    print("\nvalidation passed (rules R1-R14)")
     if a.dry_run:
         return len(convs), len(spans), len(LOGS.get_finished_logs()), sum("runaway" in c for c in convs)
     n_logs = len(LOGS.get_finished_logs())

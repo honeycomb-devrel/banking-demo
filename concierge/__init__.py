@@ -11,7 +11,10 @@ one trace, conversations tie traces together with gen_ai.conversation.id:
                                        SELECT/UPDATE <table>      DB span
   concierge-evals            gen_ai.evaluation.result log records, a few seconds after the invoke_agent they score
 
-Everything is built in memory first and checked by validate.validate() (rules R1-R9, see OBJECTIVES.md O3).
+and, behind the three confirm tools (apply_trade_change, apply_transfer, apply_rebalance), a back office in traces of their own (backoffice.py,
+processes.py): the tool puts a message on a queue and the customer gets a ticket; workers, nightly runs and the app's status requests follow.
+
+Everything is built in memory first and checked by validate.validate() (rules R1-R14, see OBJECTIVES.md O3 and O12).
 Nothing is sent without --env-name and no --dry-run.
 
 Usage (from the repo root):
