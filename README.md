@@ -177,9 +177,14 @@ concierge-android   POST                                     CLIENT root, ends w
 - Inputs: chips ("Show my portfolio", "Show my pending trades", "Transfer money", "Rebalance my portfolio")
   and free text ("Add $400.00 to my account.").
 - `gen_ai.input.messages` carries the full history on every call. Later turns are bigger.
-- `app.scenario` is `normal`, `timeout` or `context_overflow` in the real app. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
-  It happens in two ways: the agent recovers and still answers, or the error bubbles up to the root and the user sees "Something went wrong…".
-  The simulator only makes the first one (see "Outcomes and the one-error rule"); it also has `client_abandoned` and `agent_bug`.
+- `app.scenario` is `normal`, `timeout`, `context_overflow`, `agent_bug` or `client_abandoned`. A timeout marks the tool span `ERROR` with `ToolTimeoutError`.
+  Rule: every agent run ends with an answer, and a failure is the content of the answer (validator R9; only the client hang-up has none). The specialist
+  says the tool did not respond, the Concierge passes that on, and the user sees an answer. The error is recorded once, where it was raised, and not on
+  the spans above it: for a timeout the tool span, its HTTP client span and the backend SERVER span (499 `ClientClosedRequest`). The tool is cancelled
+  at 8,000 ms, but its database query has no statement timeout and ends 2-5 minutes later, not as an error, tagged `app.outlived_cancelled_parent`.
+  It is the only span that ends after its parent (R2) and it has no `gen_ai.conversation.id`; `schedule()` leaves room for it before the window end.
+  `agent_bug` (story beat, 2026-10-19T17:00Z..10-21T04:00Z): the tool returns, then the PortfolioSpecialist's own code throws. One error and one `exception`
+  event with `exception.stacktrace` on the specialist's `execute_event_loop_cycle`; both agents answer with the failure; scores are low.
 - Evaluation scores (`completeness`, `relevance`, `hallucination`) are `gen_ai.evaluation.result` log records tied to an `invoke_agent` span.
   They are stamped at the end of that span (severity INFO, verdict in `gen_ai.evaluation.score.label`), so they show on its timeline and not seconds
   after it; the judge's real finish time is `evaluation.judged_at_unix_nano`. `user_feedback` events are stamped the same way, at the end of the
