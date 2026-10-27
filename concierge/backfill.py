@@ -3,9 +3,10 @@
     python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env> --dry-run
 
 A day is 24 h from --start; 04:00Z is midnight US Eastern during daylight time. Every day uses the same customer pool and its own
-random seed (printed, and recorded in runs.log), and applies the story beats of concierge/beats.py (unless --no-story).
+random seed (printed, and recorded in runs.log). Every story plays by default, at random times drawn once for the whole backfill (one story seed for all
+days, so a story that runs across midnight is in both days); `--story NAME[@TIME]` limits it, `--no-stories` turns them off (see `python3 -m concierge --list-stories`).
 """
-import argparse
+import argparse, secrets
 
 from common import env, guards, runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
@@ -21,11 +22,15 @@ def main(argv=None):
     ap.add_argument("--customer-seed", type=int, default=1)
     ap.add_argument("--env-name", help="optional: must be the environment of SIM_HONEYCOMB_API_KEY (see concierge --help)")
     ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a day that starts longer ago than this (default %(default)s)")
-    ap.add_argument("--no-story", action="store_true")
+    ap.add_argument("--story", action="append", metavar="NAME[@TIME]", help="play only these stories (default: all; see concierge --list-stories)")
+    ap.add_argument("--no-stories", action="store_true")
+    ap.add_argument("--story-seed", type=int, help="seed of the random story times for all days (default: a fresh random one, printed and recorded)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     env.load_env()
     _, env_name = guards.target("SIM_HONEYCOMB_API_KEY", a.env_name, send=not a.dry_run)
+    story_seed = a.story_seed if a.story_seed is not None else secrets.randbelow(10**9)
+    print(f"story seed {story_seed}")
     start, total, sent = parse_utc(a.start), [0, 0, 0, 0], []
     for i in range(a.days):
         s, e = start + i * 24 * 60 * MIN, start + (i + 1) * 24 * 60 * MIN
@@ -37,7 +42,7 @@ def main(argv=None):
         args += [] if a.seed is None else ["--seed", str(a.seed + i)]
         args += ["--dry-run"] if a.dry_run else []
         args += ["--env-name", env_name] if env_name else []
-        args += [] if a.no_story else ["--story"]
+        args += ["--story-seed", str(story_seed)] + (["--no-stories"] if a.no_stories else [x for n in (a.story or []) for x in ("--story", n)])
         n = cli.main(args)
         total = [x + y for x, y in zip(total, n)]
         sent.append((fmt_utc(s)[:10], *n))
