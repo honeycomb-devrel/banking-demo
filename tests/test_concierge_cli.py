@@ -51,15 +51,25 @@ def test_dry_run_checks_and_reports_but_sends_and_records_nothing(sent, capsys):
     assert sent == [] and runs_log() == ""
 
 
-def test_story_dry_run_lists_the_runaway_conversations_and_without_story_there_are_none(sent, capsys):
-    day = ["--start", "2026-09-22T04:00Z", "--hours", "24", "--per-day", "30", "--max-age-days", "99999", "--dry-run"]
-    n = cli.main([*day, "--story"])
-    out = capsys.readouterr().out
-    assert 5 <= n[3] <= 8 and "conversations with a runaway valuation turn (context limit 200,000 tokens)" in out and out.count("specialist ContextWindowExceededError") == n[3]
-    assert cli.main(day)[3] == 0 and "runaway" not in capsys.readouterr().out
-    # --runaway starts them in any window, here far from the story dates, at 6/24 of the per-day count
-    n = cli.main([*PAST[:2], "--hours", "6", "--per-day", "30", "--max-age-days", "99999", "--runaway", "16-16", "--dry-run"])
-    assert n[3] == 4
+def test_every_run_has_runaway_conversations_with_or_without_story_on_any_date_and_runaway_overrides_the_rate(sent, capsys):
+    """Runaway valuation turns are part of the baseline: 5-8 per 24 h in any window, also in 2025, far from every story date."""
+    for start in ("2026-09-22T04:00Z", "2025-01-06T04:00Z"):
+        day = ["--start", start, "--hours", "24", "--per-day", "30", "--max-age-days", "99999", "--dry-run"]
+        for extra in ([], ["--story"]):
+            n = cli.main([*day, *extra])
+            out = capsys.readouterr().out
+            assert 5 <= n[3] <= 8 and "conversations with a runaway valuation turn (context limit 200,000 tokens)" in out
+            assert out.count("specialist ContextWindowExceededError") == n[3]
+    # --runaway replaces the rate: 6 h get a quarter of the per-day count, and 0-0 switches them off
+    six = [*PAST[:2], "--hours", "6", "--per-day", "30", "--max-age-days", "99999", "--dry-run"]
+    assert cli.main([*six, "--runaway", "16-16"])[3] == 4
+    assert cli.main([*six, "--runaway", "0-0"])[3] == 0 and "runaway valuation turn" not in capsys.readouterr().out.split("conversations per day")[-1]
+
+
+def test_a_run_of_six_hours_has_runaway_conversations_on_most_seeds(sent):
+    """The window of a live send: a quarter of the daily 5-8 is 1-2 conversations, so a plain 6 h run is never without them."""
+    for seed in range(5):
+        assert cli.main(["--start", "2026-10-27T11:00Z", "--hours", "6", "--per-day", "250", "--max-age-days", "99999", "--seed", str(seed), "--dry-run"])[3] >= 1
 
 
 def test_start_is_required():
@@ -178,7 +188,7 @@ def test_the_runs_log_line_holds_every_option_that_made_the_data(sent, monkeypat
     cli.main(["--start", "2025-01-06T13:00Z", "--hours", "1", "--max-age-days", "99999", "--seed", "6", "--per-day", "50"])
     first, second = runs_log().splitlines()
     assert first.endswith("seed=5 customer_seed=9 customers=40 per_day=75.5 story=yes runaway=2-3")
-    assert second.endswith("seed=6 customer_seed=6 customers=300 per_day=50 story=no runaway=no")   # no --customer-seed: the pool follows the seed
+    assert second.endswith("seed=6 customer_seed=6 customers=300 per_day=50 story=no runaway=default")   # no --customer-seed: the pool follows the seed
     assert runlog.find_overlap("sim-a", parse_utc("2025-01-06T12:30Z"), parse_utc("2025-01-06T12:40Z")) == "2025-01-06T12:00:00Z..2025-01-06T13:00:00Z"
 
 

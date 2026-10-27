@@ -36,7 +36,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R9 and `collect()`. |
 | `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log` (the line holds `seed=`, `customer_seed=`, `customers=`, `per_day=`, `story=` and `runaway=`, so a run can be rebuilt from it). `--customers` is at most 480 (the number of different names). `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
-| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, runaway valuations on every day up to 10-20, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. The runaway valuation conversations are not a beat: every run has them, see below (`RUNAWAY_PER_DAY`). |
 | `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14` (the environment comes from the key; `--env-name` may repeat it): one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
 
 ## Tests
@@ -65,7 +65,7 @@ passing case and a failing case in `test_validate.py`.
 
 ### Runaway valuation scenario (issue #2)
 
-A beat (`runaway=(5, 8)` in `beats.STORY`, so only with `--story`) picks 5-8 of the ordinary conversations of each 24 h at random. In each
+Every run, with or without `--story`, on any date, picks 5-8 of the ordinary conversations of each 24 h at random (`beats.RUNAWAY_PER_DAY`; a window shorter than 24 h gets its share, so 6 h get 1-2). It is a failure mode of the app that never goes away, not a dated story. In each
 one the customer asks, at a flow boundary (first, later, or last), "what is each of my investments worth?"; before and after it the conversation
 is as usual (up to 6 turns). The valuation turn is the runaway turn. The Concierge asks `PortfolioSpecialist` about the customer's account
 (`ACC-nnnnnnnn`, stable per customer). The specialist only has `list_assets(account_id)` and `get_asset_valuation(account_id, asset_id)`.
@@ -89,11 +89,11 @@ at most a few ms after its last cycle, so it lives as long as its children (rule
 | Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
 | Duration | 30-60 s; the app waits (streamed request). R1 caps any span at 10 min. | |
 
-- Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`, so a run without `--story` never has them.
+- Outcome `context_overflow` and `app.scenario` `context_overflow` are not in `catalog.OUTCOMES`: the random outcome draw never picks them. Only the runaway pick above starts them.
   Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent`,
   `execute_event_loop_cycle` and `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`). No prompt caching is simulated (`cache_read` is 0).
-- `--runaway 12-16` picks that many conversations per 24 h in any window, also without `--story` (the story beat only covers 2026-08-21T04:00Z..10-21T04:00Z). Used for trial runs in free windows.
+- `--runaway 12-16` replaces the normal 5-8 per 24 h in this run (for a trial); `--runaway 0-0` switches the runaway conversations off. The `runs.log` line records `runaway=default` or the value given.
 - The dry run prints each conversation with a runaway turn (which turn of how many): asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
 
 ### Outcomes and the one-error rule (issue #15)

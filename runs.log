@@ -129,3 +129,4 @@
 2026-10-21T02:39:34Z concierge-sim run_id=run-20261021T023928Z-13d706 env=simulated-ai-in-finance-demo conversations=116 spans=6658 window=2026-10-18T04:00:00Z..2026-10-19T04:00:00Z
 2026-10-21T02:39:44Z concierge-sim run_id=run-20261021T023934Z-00019a env=simulated-ai-in-finance-demo conversations=335 spans=16897 window=2026-10-19T04:00:00Z..2026-10-20T04:00:00Z
 2026-10-27T13:06:30Z concierge-sim run_id=run-20261027T130622Z-e78ee4 env=simulated-ai-in-finance-demo conversations=214 spans=11129 window=2026-10-20T04:00:00Z..2026-10-21T04:00:00Z seed=346554872
+2026-10-27T18:26:39Z concierge-sim run_id=run-20261027T182635Z-de8493 env=simulated-ai-in-finance-demo conversations=99 spans=4543 window=2026-10-27T11:00:00Z..2026-10-27T17:00:00Z seed=820962871 customer_seed=1 customers=300 per_day=250 story=no runaway=no

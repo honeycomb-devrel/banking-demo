@@ -75,7 +75,7 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, help="random seed of the run (default: a fresh random one, printed and recorded in runs.log; pass it again to reproduce a run)")
     ap.add_argument("--customer-seed", type=int, help="seed for the customer pool (default: the run seed, so pass it to get the same people); keep it fixed to get the same people on every day")
     ap.add_argument("--story", action="store_true", help="apply the story beats in concierge/beats.py")
-    ap.add_argument("--runaway", metavar="MIN-MAX", help="start MIN-MAX runaway valuation conversations per 24 h in this window (a trial outside the story dates; works with or without --story)")
+    ap.add_argument("--runaway", metavar="MIN-MAX", help=f"runaway valuation conversations per 24 h in this window instead of the normal {'-'.join(map(str, beats.RUNAWAY_PER_DAY))} that every run has; 0-0 switches them off")
     ap.add_argument("--env-name", help="optional: it must be the environment SIM_HONEYCOMB_API_KEY belongs to (Honeycomb tells the name from the key); "
                     "a dry run without a key uses it for the runs.log overlap check")
     ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a window that starts longer ago than this (default %(default)s)")
@@ -113,6 +113,6 @@ def main(argv=None):
     n_logs = len(LOGS.get_finished_logs())
     summary = (f"run_id={runtime.RUN_ID} env={env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)} "
                f"seed={seed} customer_seed={seed if a.customer_seed is None else a.customer_seed} customers={a.customers} per_day={a.per_day:g} "
-               f"story={'yes' if a.story else 'no'} runaway={a.runaway or 'no'}")
+               f"story={'yes' if a.story else 'no'} runaway={a.runaway or 'default'}")
     run_send("concierge-sim", summary, lambda: send(key))
     return len(convs), len(spans), n_logs, sum("runaway" in c for c in convs)

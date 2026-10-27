@@ -1,6 +1,6 @@
 """Story beats: time windows in which traffic, outcomes, latency or eval scores deviate from the normal baseline.
 
-`ACTIVE` is empty by default, so a run without `--story` is plain baseline traffic. `STORY` is the two-week story used for the
+`ACTIVE` is empty by default, so a run without `--story` is baseline traffic: the normal outcome mix plus the runaway valuation conversations (`RUNAWAY_PER_DAY`, not a beat). `STORY` is the two-week story used for the
 demo backfill: the month 2026-08-21 .. 2026-09-22 and the two weeks 2026-09-22 .. 2026-10-06 and the days 2026-10-13 .. 10-21. Every beat is gated by its time window. Multipliers apply to the baseline; fields marked absolute replace it.
 """
 from dataclasses import dataclass, field
@@ -28,6 +28,8 @@ class Beat:
 def B(name, start, end, **kw): return Beat(name, parse_utc(start), parse_utc(end), **kw)
 
 
+RUNAWAY_PER_DAY = (5, 8)  # runaway valuation conversations per 24 h in every run, with or without --story: a failure mode that never goes away
+
 ACTIVE = []  # the beats in force for this run; the CLI fills it from --story
 
 STORY = [
@@ -46,7 +48,6 @@ STORY = [
     B("prompt change lowers answer quality", "2026-09-16T14:00Z", "2026-09-19T13:00Z", hallucination=.4),
     B("rate cut: busy rebalance morning", "2026-09-17T13:30Z", "2026-09-17T16:30Z",
       volume=1.8, flows={"portfolio": 1.8, "rebalance": 3}),
-    B("runaway valuation tool calls", "2026-08-21T04:00Z", "2026-10-21T04:00Z", runaway=(5, 8)),  # every day from 08-21 to 10-20
     # 2026-09-22 .. 2026-10-06
     B("provider rate-limit afternoon", "2026-09-24T18:00Z", "2026-09-24T22:00Z",
       outcomes={"provider_429_retry": 10}, chat_slow=1.8),
@@ -139,5 +140,6 @@ def hallucination(t, default):
 
 
 def runaway_per_day(t):
-    """(min, max) runaway valuation conversations per 24 h at time t, or None when no beat asks for them."""
-    return next((b.runaway for b in _at(t) if b.runaway), None)
+    """(min, max) runaway valuation conversations per 24 h at time t: the normal rate, RUNAWAY_PER_DAY, unless a beat sets another
+    (--runaway does; (0, 0) switches them off)."""
+    return next((b.runaway for b in _at(t) if b.runaway), RUNAWAY_PER_DAY)

@@ -173,7 +173,7 @@ class TestOutcomes:
         assert n429 == sum(t[4] == "provider_429_retry" for c in sim.convs for t in c["turns"]) > 5
 
     def test_every_outcome_occurs(self, sim):
-        assert {t[4] for c in sim.convs for t in c["turns"]} == {o for o, _ in catalog.OUTCOMES}
+        assert {t[4] for c in sim.convs for t in c["turns"]} == {o for o, _ in catalog.OUTCOMES} | {catalog.RUNAWAY_OUTCOME}
 
     def test_a_tool_timeout_lasts_the_tool_limit_not_the_turn(self, sim):
         timeouts = [s for s in sim.spans if s["name"].startswith("execute_tool ") and s["a"].get("error.type") == "ToolTimeoutError"
@@ -352,12 +352,8 @@ class TestBeats:
 
 @pytest.fixture(scope="module")
 def story_sim():
-    """Three days with the runaway beat on (the normal traffic is light, to keep the run short)."""
-    beats.ACTIVE[:] = [beats.Beat("runaway", START, START + 3 * 24 * 60 * MIN, runaway=(5, 8))]
-    try:
-        return build(seed=10, hours=72, per_day=30)
-    finally:
-        beats.ACTIVE[:] = []
+    """Three plain days, no story beat (the normal traffic is light, to keep the run short). The runaway turns are part of every run."""
+    return build(seed=10, hours=72, per_day=30)
 
 
 class TestRunawayValuation:
@@ -383,19 +379,18 @@ class TestRunawayValuation:
         assert {c["runaway"]["turn"] for c in runs} >= {0, 1}                           # first, and later in the conversation
         assert any(c["runaway"]["turn"] < len(c["turns"]) - 1 for c in runs)           # the conversation goes on after the recovery
 
-    def test_the_beat_gates_the_scenario_and_the_story_has_it(self, story_sim):
-        assert any(b.runaway for b in beats.STORY)
-        assert self.runs(story_sim)
-        plain = build(seed=9, hours=24, per_day=30)  # no beat active
-        assert not [c for c in plain.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
-        assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}  # the plain-run outcome check stays as it is
+    def test_a_plain_run_has_them_and_a_beat_can_only_change_the_rate(self, story_sim, monkeypatch):
+        assert self.runs(story_sim)                                               # no --story, no beat: still there
+        assert catalog.RUNAWAY_OUTCOME not in {o for o, _ in catalog.OUTCOMES}    # not a random outcome: only the rate below starts them
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("off", START, START + 24 * 60 * MIN, runaway=(0, 0))])
+        off = build(seed=9, hours=24, per_day=30)                                 # what --runaway 0-0 does
+        assert not [c for c in off.convs if "runaway" in c or catalog.STEP_INTENT[catalog.RUNAWAY_FLOW] in {t[2] for t in c["turns"]}]
 
-    def test_the_story_has_runaway_valuations_on_every_day_from_2026_08_21_to_10_20(self):
-        day = 24 * 60 * MIN
-        t = parse_utc("2026-08-21T04:00Z")
-        while t < parse_utc("2026-10-21T04:00Z"):
-            assert next((b.runaway for b in beats.STORY if b.start <= t < b.end and b.runaway), None) == (5, 8), t
-            t += day
+    def test_the_rate_is_5_to_8_a_day_at_any_time_and_no_story_beat_dates_it(self):
+        """The runaway turns are not a dated story: a date past the last story beat, or long before the first, has the same rate."""
+        for day in ("2020-01-01", "2025-01-06", "2026-08-20", "2026-10-21", "2026-10-27", "2031-06-01"):
+            assert beats.runaway_per_day(parse_utc(f"{day}T12:00Z")) == (5, 8), day
+        assert not any(b.runaway for b in beats.STORY)
 
     def test_the_whole_run_passes_the_validator(self, story_sim):
         assert validate(story_sim.spans, story_sim.logs, story_sim.lo, story_sim.hi) == []
@@ -551,7 +546,8 @@ class TestRunawayValuation:
         assert max(len(v.encode()) for s in story_sim.spans for v in s["a"].values() if isinstance(v, str)) <= catalog.MAX_ATTR_CHARS
 
     def test_ordinary_turns_stay_far_below_the_limit(self, sim):
-        assert max(s["a"]["gen_ai.usage.input_tokens"] for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"]) < catalog.CONTEXT_LIMIT_TOKENS / 4
+        ordinary = [s for s in sim.spans if "gen_ai.usage.input_tokens" in s["a"] and s["a"].get("app.scenario") != catalog.RUNAWAY_OUTCOME]
+        assert ordinary and max(s["a"]["gen_ai.usage.input_tokens"] for s in ordinary) < catalog.CONTEXT_LIMIT_TOKENS / 4
 
 
 class TestCustomers:
