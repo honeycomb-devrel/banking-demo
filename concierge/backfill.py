@@ -2,8 +2,8 @@
 
     python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env> --dry-run
 
-A day is 24 h from --start; 04:00Z is midnight US Eastern during daylight time. Every day uses the same customer pool and a
-different seed, and applies the story beats of concierge/beats.py (unless --no-story).
+A day is 24 h from --start; 04:00Z is midnight US Eastern during daylight time. Every day uses the same customer pool and its own
+random seed (printed, and recorded in runs.log), and applies the story beats of concierge/beats.py (unless --no-story).
 """
 import argparse
 
@@ -17,7 +17,7 @@ def main(argv=None):
     ap.add_argument("--start", required=True, help="UTC start of day 1, e.g. 2026-09-22T04:00Z")
     ap.add_argument("--days", type=int, default=14)
     ap.add_argument("--per-day", type=float, default=250, help="conversations on an average weekday")
-    ap.add_argument("--seed", type=int, default=1000, help="day i uses seed + i")
+    ap.add_argument("--seed", type=int, help="day i uses seed + i (default: every day draws its own fresh random seed, recorded in runs.log)")
     ap.add_argument("--customer-seed", type=int, default=1)
     ap.add_argument("--env-name")
     ap.add_argument("--no-story", action="store_true")
@@ -29,8 +29,8 @@ def main(argv=None):
         if not a.dry_run and a.env_name and runlog.find_overlap(a.env_name, s, e):
             print(f"day {i + 1} {fmt_utc(s)}: already in runs.log, skipped")
             continue
-        args = ["--start", fmt_utc(s), "--hours", "24", "--per-day", str(a.per_day), "--seed", str(a.seed + i),
-                "--customer-seed", str(a.customer_seed)]
+        args = ["--start", fmt_utc(s), "--hours", "24", "--per-day", str(a.per_day), "--customer-seed", str(a.customer_seed)]
+        args += [] if a.seed is None else ["--seed", str(a.seed + i)]
         args += ["--dry-run"] if a.dry_run else ["--env-name", a.env_name or ""]
         args += [] if a.no_story else ["--story"]
         n = cli.main(args)

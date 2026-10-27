@@ -1,4 +1,5 @@
 """The concierge command line: the guards that keep simulated data out of the wrong place, and the runs.log record."""
+import re
 import time
 
 import pytest
@@ -99,6 +100,22 @@ def test_a_send_is_recorded_and_the_same_window_cannot_be_sent_twice(sent, monke
     assert len(sent) == 3 and len(runs_log().splitlines()) == 3
 
 
+def test_the_seed_is_random_per_run_printed_and_recorded_and_a_given_seed_reproduces_a_run(sent, monkeypatch, capsys):
+    monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", "key-1")
+    seeds = []
+    for _ in range(2):
+        cli.main([*PAST, "--dry-run"])
+        seeds.append(re.search(r"seed (\d+)", capsys.readouterr().out).group(1))
+    assert seeds[0] != seeds[1]
+    n = [cli.main([*PAST, "--seed", "7", "--dry-run"]) for _ in range(2)]
+    assert n[0] == n[1] and "seed 7" in capsys.readouterr().out
+    cli.main([*PAST, "--env-name", "sim-a"])
+    (line,) = runs_log().splitlines()
+    assert re.search(r"window=\S+ seed=\d+$", line)
+    cli.main(["--start", "2025-01-06T13:00Z", "--hours", "1", "--seed", "42", "--env-name", "sim-a"])
+    assert runs_log().splitlines()[1].endswith(" seed=42")
+
+
 def test_a_failed_validation_sends_and_records_nothing(sent, monkeypatch, capsys):
     monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", "key-1")
     monkeypatch.setattr(cli, "validate", lambda *a: ["R2 something is wrong"])
@@ -146,3 +163,13 @@ def test_backfill_sends_one_run_per_day_and_skips_days_already_in_runs_log(sent,
     lines = runs_log().splitlines()
     assert len(sent) == 3 and len(lines) == 3
     assert "window=2025-01-08T05:00:00Z..2025-01-09T05:00:00Z" in lines[2]
+
+
+def test_backfill_draws_a_fresh_seed_per_day_unless_one_is_given(sent, monkeypatch):
+    monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", "key-1")
+    day1 = ["--start", "2025-01-06T05:00Z", "--env-name", "sim-a", "--per-day", "60", "--days", "2"]
+    backfill.main(day1)
+    seeds = [re.search(r"seed=(\d+)$", l).group(1) for l in runs_log().splitlines()]
+    assert len(set(seeds)) == 2
+    backfill.main([*day1[:-1], "3", "--seed", "100"])   # day 3 only: seed + 2
+    assert runs_log().splitlines()[2].endswith(" seed=102")

@@ -328,6 +328,12 @@ class TestBeats:
         assert any(b.agent_bug for b in beats.STORY)
         assert "agent_bug" not in {o for o, _ in catalog.OUTCOMES}
 
+    def test_the_story_has_the_agent_bug_from_the_release_on_2026_10_19_through_the_send_day(self):
+        t = parse_utc("2026-10-19T17:00Z")
+        while t < parse_utc("2026-10-21T04:00Z"):
+            assert next((b.agent_bug for b in beats.STORY if b.start <= t < b.end and b.agent_bug), 0) > 0, t
+            t += 60 * MIN
+
 
 @pytest.fixture(scope="module")
 def story_sim():

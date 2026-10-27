@@ -13,7 +13,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | Path | What it does | Status |
 | --- | --- | --- |
 | `card_auth/` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. `model.py` is the shared model, `baseline.py` and `outliers.py` are the command lines. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
-| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R9, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use: 2026-09-22..10-06 was backfilled into `simulated-ai-in-finance-demo` (see `runs.log`). The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
+| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R9, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use. After the last `env-reset` (2026-10-21T02:38Z) `simulated-ai-in-finance-demo` holds only 2026-10-13T04:00Z..10-20T04:00Z (seven day runs, see `runs.log`); everything sent before the reset is gone, including the earlier month and the 09-22..10-06 weeks. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
 | `tools/emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. Run with `python3 -m tools.emit_trading_evals <target>`. | In use. Fixed, see "Known pitfalls". |
 | `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`). | In use. |
 | `legacy/` | Earlier versions and one-off stories of the card-auth demo (`card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py`) and the one-message-per-trace Concierge prototype (`concierge_traffic.py`, not the shape of the real app, see below). Run as `python3 -m legacy.<name>`. Most have no `--dry-run` and send as soon as they run. | Legacy. Keep for reference. No tests. |
@@ -34,10 +34,10 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `evals.py` | Evaluation log records after each Concierge run. |
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
-| `validate.py` | The offline checks R1-R9 and `collect()`. R9: every `invoke_agent` has `gen_ai.output.messages`, except `app.scenario = client_abandoned`. |
-| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. |
-| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality) and the 2026-09-22..10-06 two weeks, and the week 2026-10-13..10-20 (with a portfolio-specialist release that has a totals bug, `agent_bug`). Off unless `--story`. |
-| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. |
+| `validate.py` | The offline checks R1-R9 and `collect()`. |
+| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log`. `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
+| `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, runaway valuations on every day up to 10-20, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. |
+| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14 --env-name <env>`: one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
 
 ## Tests
 
@@ -51,8 +51,8 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 
 | File | Checks |
 | --- | --- |
-| `test_validate.py` | Each rule R1-R9 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min). |
-| `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned); evaluation records point at their `invoke_agent` span and follow the outcome; customers, app versions and the volume shape. |
+| `test_validate.py` | Each rule R1-R9 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
+| `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned, runaway, agent bug); one error chain per timeout and the tagged DB span that outlives it; hang-up lengths and the server spans that end after the client; the conversation id only on agent and model spans; evaluation records and feedback events are stamped at the end of the span they belong to and follow the outcome; customers, app versions and the volume shape. |
 | `test_concierge_cli.py` | The guards before a send (1 h rule, `--env-name`, key, never `trading-system-app`, no overlap with `runs.log`), what is written to `runs.log`, and that a rejected batch stops the run. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, and both command lines. |
 | `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span. |
@@ -73,7 +73,7 @@ It lists the customer's 100-200 assets (`customers.holdings`), then values them 
 (`RUNAWAY_BATCH`), the 10 `execute_tool` spans run side by side, and the next model call reads all 10 results and asks for the next 10.
 
 Shape of every agent run (all flows, as in the Strands-based `bank-demo` app): `invoke_agent` has `gen_ai.system_instructions`,
-`gen_ai.input.messages` and `gen_ai.output.messages` (every run has one, except the run the client hung up on) and the counts `agent.loop.cycles` and `agent.loop.tool_calls`.
+`gen_ai.input.messages` and `gen_ai.output.messages` (always an answer; only the run the client hung up on has none) and the counts `agent.loop.cycles` and `agent.loop.tool_calls`.
 Its children are `execute_event_loop_cycle` spans. A cycle holds one `chat` call and the `execute_tool` calls that call asked for; the
 last cycle has only the final `chat`. A sub-agent's `invoke_agent` sits under the Concierge's `execute_tool ask_*`. An `invoke_agent` ends
 at most a few ms after its last cycle, so it lives as long as its children (rule R3).
@@ -85,7 +85,7 @@ at most a few ms after its last cycle, so it lives as long as its children (rule
 | Smallest portfolio | 100 assets = at least 220,000 tokens of results | so every runaway turn overflows, after 44-90 assets (6-11 model calls) |
 | Tokens | input tokens climb from about 650 by 35-45k per batch to 200-250k on the rejected call; summed over the conversation 0.5-1.2 million. Cost about $0.5-1.2 per runaway turn on this model. | |
 | Recorded messages | `gen_ai.input.messages` holds the newest messages up to 30,000 characters; older ones are replaced by a first message `{"role": "system", ... "[instrumentation truncated N earlier messages]"}`, as the Strands instrumentation does. The token counts are those of the whole history. Honeycomb rejects a string field over 64 KB, `MAX_ATTR_CHARS` stops a dry run that gets near it. Each tool result is a message of its own with role `tool`. | `turn.recorded` |
-| Overflow | the model call with input over the window gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, its cycle, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error; the specialist still has an output that says it could not finish. | `turn.Turn.runaway` |
+| Overflow | the model call with input over the window gets HTTP 400, `error.type` `ContextWindowExceededError`. Its `chat`, its cycle, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` end in error (so does the 400 `POST` span under the failed `chat`), and the specialist's `gen_ai.output.messages` is a short answer that says it could not finish. | `turn.Turn.runaway` |
 | Recovery | The Concierge gets the failure as the result of the `ask_` tool, makes one more `chat` call and answers ("I couldn't finish that ... want your allocation by asset class?"). `invoke_agent Concierge` has that answer in `gen_ai.output.messages` and no error; the API and the client root succeed. | `turn.Turn.run` |
 | Duration | 30-60 s; the app waits (streamed request). R1 caps any span at 10 min. | |
 
@@ -93,13 +93,48 @@ at most a few ms after its last cycle, so it lives as long as its children (rule
   Evaluation scores for it: completeness 0.1-0.3 (the Concierge answered, but not with the valuations).
 - Cost: only `chat` spans carry model, provider and both token counts (the failed call too: input tokens, 0 output). `invoke_agent`,
   `execute_event_loop_cycle` and `execute_tool` spans carry no cost, so Honeycomb does not count it twice. The runaway turn is the cost outlier by `gen_ai.agent.name` (`PortfolioSpecialist`). No prompt caching is simulated (`cache_read` is 0).
-- `--runaway 12-16` picks that many conversations per 24 h in any window, also without `--story` (the story beat only covers 2026-08-21..10-20). Used for trial runs in free windows.
+- `--runaway 12-16` picks that many conversations per 24 h in any window, also without `--story` (the story beat only covers 2026-08-21T04:00Z..10-21T04:00Z). Used for trial runs in free windows.
 - The dry run prints each conversation with a runaway turn (which turn of how many): asset count, model calls, tool calls, input tokens at the start, middle and end, and the duration.
+
+### Outcomes and the one-error rule (issue #15)
+
+Every agent run ends with an answer, and a failure is recorded once, on the span where it happened. The spans above it carry no error, so Honeycomb counts
+one failure as one failure. Each turn has one outcome; `app.scenario` says which.
+
+| Outcome | `app.scenario` | Weight | What the trace shows |
+| --- | --- | --- | --- |
+| `ok`, `slow_but_ok`, `provider_429_retry` | `normal` | .86, .06, .03 | Plain turns. A 429 is a failed `POST` under the `chat` span, then a retry. |
+| `tool_timeout_recovered` | `timeout` | .04 (more with a beat) | The tool is cancelled at 8,000 ms (`TOOL_LIMIT_MS`, rule R5). **Three** error spans and three `exception` events: `execute_tool <tool>` (`ToolTimeoutError`), its HTTP client span (`ToolTimeoutError`) and the tool backend's SERVER span (HTTP 499, `ClientClosedRequest`). The specialist and the Concierge carry no error. The specialist answers that the tool did not respond, the Concierge passes that on, and the client shows an answer. There is no outcome in which the error reaches the client (`tool_timeout_failed` is gone). |
+| `abandoned` | `client_abandoned` | .01 (more with a beat) | The user cancels the hung call (`java.io.IOException: Canceled`) 60-240 s after sending. The client sets a 5 min stream read timeout (`APP_TIMEOUT_MS`), so the cancel always comes first. The hung call is the first Concierge `chat` (`AbortError`). The client root ends first; `invoke_agent Concierge` (`CancelledError`) and `POST /chat` (`ClientClosedRequest`) end 20-200 ms later. This is the only `invoke_agent` without `gen_ai.output.messages`. No evaluation records, and the user leaves the conversation. |
+| `context_overflow` | `context_overflow` | beat only | See "Runaway valuation scenario". The failing `chat`, its 400 `POST`, the cycle, `invoke_agent PortfolioSpecialist` and `execute_tool ask_portfolio_specialist` are in error; the specialist still has answer text; the Concierge answers. |
+| `agent_bug` | `agent_bug` | beat only | A bug in `PortfolioSpecialist`'s own code, not in a dependency. See below. |
+
+**The database query outlives the cancelled tool call.** At 8 s the call is cancelled and the agent carries on. The query has no statement timeout, so its
+DB span (`SELECT holdings`, tagged `app.outlived_cancelled_parent = true`) ends 120-300 s later, not as an error. It is the only span that ever ends after its
+parent, and the validator allows exactly that case (R2). It has no `gen_ai.conversation.id`. The schedule starts no conversation in the last 15 min plus 300 s
+(`DB_OUTLIVE_S`) of the window, so the span does not pass the window end (R1). Honeycomb shows a DB query running on after the trace has finished.
+
+**Evaluation records and feedback events** are stamped at the end of the span they score: `gen_ai.evaluation.result` at the end of `invoke_agent Concierge`
+(severity INFO, verdict in `gen_ai.evaluation.score.label`, real judge time in `evaluation.judged_at_unix_nano`, 2-8 s later), `user_feedback` at the end of the
+client root (real tap in `app.feedback.tapped_at_unix_nano`, 2-20 s later). They sit on the span, so they show on its timeline and not seconds after it. The
+alternatives are linking by trace id only, or a last span that holds the evaluations.
+
+**Conversation id.** Only `invoke_agent`, `chat`, `execute_event_loop_cycle` and `execute_tool` spans and the evaluation and feedback records carry
+`gen_ai.conversation.id`. `POST /chat`, the client root, `auth.verify_token`, `session.load`, `request.validate`, the tool backends' HTTP, SERVER and DB spans do not.
+
+**The agent-bug story (issue #22).** A beat (`agent_bug=p` in `beats.STORY`, only with `--story`) makes a fraction `p` of the otherwise normal
+`get_portfolio_breakdown` turns fail like this: the tool returns, then the specialist's own code that totals the positions throws an unhandled
+`TypeError` or `RangeError` (`concierge/catalog.py: AGENT_BUGS`, Node.js stack in `exception.stacktrace`). The one error and its `exception` event sit on
+the specialist's `execute_event_loop_cycle`; the tool span, `invoke_agent PortfolioSpecialist`, `ask_*` and `invoke_agent Concierge` are not in error. The
+specialist answers with the error text, the Concierge tells the customer it hit an internal error, and the client shows that answer. Scores: completeness 0-0.2,
+relevance 0.8-0.95, hallucination 0. The story: a PortfolioSpecialist release at 2026-10-19T17:00Z (p = 0.1), a partial fix at 2026-10-20T04:00Z (p = 0.05), the
+beats end at 2026-10-21T04:00Z. That makes about 2 on the evening of 10-19 and 2-3 on 10-20. Find it with `app.scenario = agent_bug`, or `COUNT` of
+`exception.type` on `execute_event_loop_cycle` in `portfolio-specialist`. The dry run lists the affected conversations.
 
 ## The current goal
 
 The talk and booth need **two weeks** of telemetry that looks like real agentic conversations
-from the Android app, in a **new Honeycomb environment** (to be created; it is separate from
+from the Android app, in a **new Honeycomb environment** (`simulated-ai-in-finance-demo`; it is separate from
 `trading-system-app` and `ai-in-finance`).
 
 Requirements:
@@ -148,7 +183,7 @@ concierge-android   POST                                     CLIENT root, ends w
   the spans above it: for a timeout the tool span, its HTTP client span and the backend SERVER span (499 `ClientClosedRequest`). The tool is cancelled
   at 8,000 ms, but its database query has no statement timeout and ends 2-5 minutes later, not as an error, tagged `app.outlived_cancelled_parent`.
   It is the only span that ends after its parent (R2) and it has no `gen_ai.conversation.id`; `schedule()` leaves room for it before the window end.
-  `agent_bug` (story beat, 2026-10-19T17:00Z..10-20T04:00Z): the tool returns, then the PortfolioSpecialist's own code throws. One error and one `exception`
+  `agent_bug` (story beat, 2026-10-19T17:00Z..10-21T04:00Z): the tool returns, then the PortfolioSpecialist's own code throws. One error and one `exception`
   event with `exception.stacktrace` on the specialist's `execute_event_loop_cycle`; both agents answer with the failure; scores are low.
 - Evaluation scores (`completeness`, `relevance`, `hallucination`) are `gen_ai.evaluation.result` log records tied to an `invoke_agent` span.
   They are stamped at the end of that span (severity INFO, verdict in `gen_ai.evaluation.score.label`), so they show on its timeline and not seconds
@@ -179,9 +214,12 @@ Rules for the generator:
 
 - A person waits 5–90 s between messages. A conversation has at most a few minutes of idle time; after that, start a new `gen_ai.conversation.id`.
 - Every span gets an explicit end time. An unended span in a backfill ends at "now" and lasts days.
-- A child span never ends after its parent (the one exception is the tagged database query of a cancelled tool call, see "The real app"). A parent ends when its last child ends, plus a small amount of work.
+- A child span never ends after its parent. A parent ends when its last child ends, plus a small amount of work. Two exceptions, both checked by rule R2: the DB span of a timed-out tool call (tagged `app.outlived_cancelled_parent`), and a SERVER span under a client root the user cancelled (up to 1 s after it).
 - One `invoke_agent` per agent per turn. A second one is allowed only for a real retry, and it must start after the first one ends.
 - A timeout is the tool's time limit (8000 ms), not the length of the turn. Spans after it start after it.
+- A timeout is one error chain (tool, its HTTP call, the backend), not an error on every span above it. Every `invoke_agent` has `gen_ai.output.messages` (R9), except the one the client hung up on.
+- A hang-up is a user cancel at 60-240 s, before the client's 5 min stream read timeout, never a fixed duration. Evaluation records and feedback events are stamped at the end of their span.
+- Non-agentic spans carry no `gen_ai.conversation.id`.
 
 **3. A runaway history must fit in one span attribute.** Honeycomb rejects an event with a string field over 64 KB. A runaway turn counts
 200,000 tokens, so the generator records only the newest messages (30,000 characters) and a note of how many it left out (see "Runaway valuation scenario").
@@ -215,7 +253,7 @@ Question: can we send events with future timestamps, so a demo is prepared ahead
 
 - The "end at least 1 h before now" rule stays for send-now backfills. A stored batch must instead start at or after now.
 - `runs.log` gets a `pending` line (with `env=`, `run.id`, `window=`) so the window is not generated twice, plus `released` and `cancelled` lines. A cancelled run must not block its window.
-- R1 must also check log records. Evaluation records are timed 2-8 s after the span they score and can pass the window end.
+- R1 must also check log records. Evaluation records are stamped at the end of the span they score (their `evaluation.judged_at_unix_nano` attribute is 2-8 s later), so they stay inside the window with it. The validator checks log records for R7 and R8 only.
 - R6 (idle gap) is checked on the full batch before it is split into units.
 
 **Code that would change:** `concierge/cli.py`, `common/runlog.py`, `concierge/validate.py`, and a new store module. Full write-up: [issue #1](https://github.com/krimple/ai-in-finance-demo/issues/1#issuecomment-6292933415).
@@ -233,7 +271,7 @@ cp .env-example .env                           # then fill in the keys; never co
 | --- | --- |
 | `HONEYCOMB_API_KEY` | Ingest key, env `ai-in-finance`. Used by the card-auth and `legacy/` scripts. |
 | `TRADING_HONEYCOMB_API_KEY` | Ingest key, env `trading-system-app`. Used by `tools/emit_trading_evals.py`. |
-| `SIM_HONEYCOMB_API_KEY` | Ingest key for the **new** simulation environment. Not set yet (O0 in `OBJECTIVES.md`). |
+| `SIM_HONEYCOMB_API_KEY` | Ingest key for the simulation environment `simulated-ai-in-finance-demo` (O0, done). Project secret; `.agents/resume` writes it to `.env`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Default `https://api.honeycomb.io`. EU: `https://api.eu1.honeycomb.io`. |
 
 ## Orb setup
