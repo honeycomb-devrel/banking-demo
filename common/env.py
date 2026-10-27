@@ -8,7 +8,8 @@ DEFAULT_ENDPOINT = "https://api.honeycomb.io"
 
 
 def load_env(path=None):
-    """Put KEY=VALUE lines of .env into os.environ. Variables that are already set win. A missing file is fine."""
+    """Put KEY=VALUE lines of .env into os.environ. A variable that is already set and not empty wins; an empty one counts as not set
+    (the orb creates empty variables for secrets that are not set). A missing file is fine."""
     path = Path(path or ENV_FILE)
     if not path.exists():
         return
@@ -16,7 +17,8 @@ def load_env(path=None):
         line = line.strip()
         if "=" in line and not line.startswith("#"):
             k, v = line.split("=", 1)
-            os.environ.setdefault(k, v.strip("\"'"))
+            if not os.environ.get(k):
+                os.environ[k] = v.strip("\"'")
 
 
 def otlp_url(signal):
