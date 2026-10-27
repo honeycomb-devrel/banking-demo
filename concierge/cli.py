@@ -8,6 +8,7 @@ from common import env, runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import beats, runtime
 from .catalog import AGENT_BUG_OUTCOME, CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
+from .customers import MAX_CUSTOMERS
 from .runtime import LOGS, SPANS
 from .traffic import generate
 from .validate import collect, validate
@@ -78,6 +79,8 @@ def main(argv=None):
     ap.add_argument("--env-name", help="Honeycomb environment name that SIM_HONEYCOMB_API_KEY belongs to (recorded in runs.log)")
     ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
     a = ap.parse_args(argv)
+    if a.customers > MAX_CUSTOMERS:
+        raise SystemExit(f"--customers {a.customers} is more than the {MAX_CUSTOMERS} different customer names. Use {MAX_CUSTOMERS} or fewer.")
     runtime.RUN_ID = runlog.new_run_id()
     seed = a.seed if a.seed is not None else secrets.randbelow(10**9)
     start = parse_utc(a.start)

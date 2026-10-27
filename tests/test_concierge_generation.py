@@ -6,7 +6,7 @@ import pytest
 
 from common.timeutil import MIN, parse_utc
 from concierge import beats, catalog
-from concierge.customers import alloc, app_version, holdings, make_customers
+from concierge.customers import MAX_CUSTOMERS, alloc, app_version, holdings, make_customers
 from concierge.runtime import LOGS, MS, R, SPANS
 from concierge.script import plan_for
 from concierge.traffic import generate, schedule
@@ -577,6 +577,13 @@ class TestCustomers:
         cust = make_customers(200)
         assert len({c["name"] for c in cust}) == 200
         assert len({c["id"] for c in cust}) == 200
+
+    def test_the_number_of_customers_is_limited_by_the_number_of_names(self):
+        R.seed(14)
+        assert MAX_CUSTOMERS == 480
+        assert len({c["name"] for c in make_customers(MAX_CUSTOMERS)}) == MAX_CUSTOMERS
+        with pytest.raises(ValueError, match="only 480 different names"):
+            make_customers(MAX_CUSTOMERS + 1)
 
 
 class TestSchedule:

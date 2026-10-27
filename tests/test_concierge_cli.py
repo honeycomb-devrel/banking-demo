@@ -63,6 +63,12 @@ def test_start_is_required():
     assert e.value.code == 2
 
 
+def test_more_customers_than_names_are_refused_before_anything_is_built(sent):
+    cli.main([*PAST, "--customers", "480", "--dry-run"])
+    with pytest.raises(SystemExit, match="480 different customer names"):
+        cli.main([*PAST, "--customers", "481", "--dry-run"])
+
+
 def test_a_window_that_ends_less_than_an_hour_ago_is_refused(sent):
     recent = fmt_utc(time.time_ns() - 90 * MIN)  # a 1 h window starting 90 min ago ends 30 min ago
     with pytest.raises(SystemExit, match="less than 1 h"):
