@@ -7,7 +7,7 @@ that span and carry its trace and span ids.
 Scores: completeness and relevance are 0..1, higher is better.
 Hallucination is 0..1, lower is better (0 = no unsupported claims).
 
-Needs TRADING_HONEYCOMB_API_KEY in .env (an ingest key for trading-system-app) and TRADING_HONEYCOMB_ENV_NAME=trading-system-app next to it.
+Needs TRADING_HONEYCOMB_API_KEY in .env (an ingest key for trading-system-app). The tool asks Honeycomb which environment the key belongs to and refuses anything but trading-system-app.
 Usage: python3 -m tools.emit_trading_evals <target> [--dry-run] [--resend]     targets: add_cash, pending_trades
 A send is written to runs.log (kind trading-evals, with target=). A target that runs.log already shows is refused, because a second send
 duplicates the records; --resend sends it anyway. Records sent before this log existed are not in it.
@@ -121,7 +121,7 @@ def main(argv=None):
     env.load_env()
     key, env_name = guards.target("TRADING_HONEYCOMB_API_KEY")
     if env_name != ENV_NAME:
-        raise SystemExit(f"{guards.name_var('TRADING_HONEYCOMB_API_KEY')} is {env_name}, but these records belong to {ENV_NAME}.")
+        raise SystemExit(f"TRADING_HONEYCOMB_API_KEY belongs to {env_name}, but these records belong to {ENV_NAME}.")
     if not a.resend and runlog.has_run("trading-evals", f"env={env_name}", f"target={a.target}"):
         raise SystemExit(f"runs.log already has a send of {a.target} (finished, pending or failed). A second send duplicates the records; check Honeycomb, then pass --resend.")
     logs = build(a.target)

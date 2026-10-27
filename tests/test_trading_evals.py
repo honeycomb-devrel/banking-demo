@@ -13,9 +13,8 @@ def runs_log():
 
 @pytest.fixture
 def trading(monkeypatch):
-    """The key for trading-system-app and the name of its environment, as .env holds them."""
-    monkeypatch.setenv("TRADING_HONEYCOMB_API_KEY", "key-t")
-    monkeypatch.setenv("TRADING_HONEYCOMB_ENV_NAME", "Trading-System-App")
+    """A key that belongs to trading-system-app (see honeycomb_auth in conftest.py)."""
+    monkeypatch.setenv("TRADING_HONEYCOMB_API_KEY", "Trading-System-App:key-t")
 
 
 @pytest.fixture
@@ -65,14 +64,11 @@ def test_a_missing_unknown_or_misspelled_argument_is_a_usage_error_and_sends_not
     assert e.value.code == 2 and exporter["records"] == [] and runs_log() == ""
 
 
-def test_sending_needs_the_trading_key_and_the_name_of_its_environment(monkeypatch, exporter):
+def test_sending_needs_a_key_and_refuses_one_that_belongs_to_another_environment(monkeypatch, exporter):
     with pytest.raises(SystemExit, match="TRADING_HONEYCOMB_API_KEY"):
         ev.main(["add_cash"])
-    monkeypatch.setenv("TRADING_HONEYCOMB_API_KEY", "key-t")
-    with pytest.raises(SystemExit, match="TRADING_HONEYCOMB_ENV_NAME"):
-        ev.main(["add_cash"])
-    monkeypatch.setenv("TRADING_HONEYCOMB_ENV_NAME", "ai-in-finance")   # a key for another environment
-    with pytest.raises(SystemExit, match="belong to trading-system-app"):
+    monkeypatch.setenv("TRADING_HONEYCOMB_API_KEY", "ai-in-finance:key-x")   # a key for another environment
+    with pytest.raises(SystemExit, match="belongs to ai-in-finance, but these records belong to trading-system-app"):
         ev.main(["add_cash"])
     assert exporter["records"] == [] and runs_log() == ""
 
@@ -80,7 +76,7 @@ def test_sending_needs_the_trading_key_and_the_name_of_its_environment(monkeypat
 def test_sent_log_records_point_at_the_scored_span_and_carry_no_operation(trading, exporter, capsys):
     ev.main(["pending_trades"])
     target = ev.TARGETS["pending_trades"]
-    assert exporter["endpoint"] == "https://api.honeycomb.io/v1/logs" and exporter["headers"] == {"x-honeycomb-team": "key-t"}
+    assert exporter["endpoint"] == "https://api.honeycomb.io/v1/logs" and exporter["headers"] == {"x-honeycomb-team": "Trading-System-App:key-t"}
     assert len(exporter["records"]) == 3
     for r in exporter["records"]:
         assert (r.trace_id, r.span_id, r.timestamp) == (target["trace_id"], target["span_id"], target["end_ns"])

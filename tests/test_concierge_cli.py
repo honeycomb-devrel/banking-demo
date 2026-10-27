@@ -11,10 +11,9 @@ from concierge import backfill, cli
 PAST = ["--start", "2025-01-06T12:00Z", "--hours", "1", "--per-day", "100", "--max-age-days", "99999"]
 
 
-def sim(monkeypatch, name="sim-a", key="key-1"):
-    """The key and the name of the environment it belongs to, as .env holds them."""
-    monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", key)
-    monkeypatch.setenv("SIM_HONEYCOMB_ENV_NAME", name)
+def sim(monkeypatch, name="sim-a"):
+    """The key of environment `name` (see honeycomb_auth in conftest.py), as .env holds it."""
+    monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", f"{name}:key-1")
 
 
 class FakeExporter:
@@ -83,26 +82,24 @@ def test_a_window_that_ends_less_than_an_hour_ago_is_refused(sent):
     cli.main(["--start", just_ok, "--hours", "1", "--dry-run"])
 
 
-@pytest.mark.parametrize("key,name,args,message", [
-    ("k", None, [], "SIM_HONEYCOMB_ENV_NAME"),                       # the environment is not named next to the key
-    ("k", None, ["--env-name", "sim"], "SIM_HONEYCOMB_ENV_NAME"),    # --env-name alone does not name it
-    (None, "sim", [], "SIM_HONEYCOMB_API_KEY"),                      # no key
-    ("k", "sim", ["--env-name", "other"], "is not SIM_HONEYCOMB_ENV_NAME=sim"),   # --env-name may only repeat the name
-    ("k", "trading-system-app", [], "trading-system-app"),
-    ("k", "Trading-System-App", [], "trading-system-app"),           # another capitalisation is the same environment
-    ("k", "sim", ["--env-name", "Trading-System-App"], "is not SIM_HONEYCOMB_ENV_NAME=sim"),
+@pytest.mark.parametrize("key,args,message", [
+    (None, [], "SIM_HONEYCOMB_API_KEY"),                                 # no key
+    ("not-a-known-key", [], "Could not ask Honeycomb"),                  # Honeycomb does not know the key
+    ("sim:k", ["--env-name", "other"], "is not the environment of SIM_HONEYCOMB_API_KEY"),   # --env-name may only repeat what the key says
+    ("sim:k", ["--env-name", "Trading-System-App"], "is not the environment of SIM_HONEYCOMB_API_KEY"),
+    ("trading-system-app:k", [], "Never send simulated data to trading-system-app"),
+    ("Trading-System-App:k", [], "Never send simulated data to trading-system-app"),   # another capitalisation is the same environment
+    ("trading-system-app:k", ["--env-name", "sim"], "is not the environment"),   # a typed name cannot hide where the key sends
 ])
-def test_sending_is_refused_without_a_key_and_an_environment_name_or_with_the_real_app(sent, monkeypatch, key, name, args, message):
+def test_sending_is_refused_without_a_known_key_or_when_the_key_belongs_to_the_real_app(sent, monkeypatch, key, args, message):
     if key:
         monkeypatch.setenv("SIM_HONEYCOMB_API_KEY", key)
-    if name:
-        monkeypatch.setenv("SIM_HONEYCOMB_ENV_NAME", name)
     with pytest.raises(SystemExit, match=message):
         cli.main([*PAST, *args])
     assert sent == [] and runs_log() == ""
 
 
-def test_the_environment_name_is_compared_without_regard_to_case(sent, monkeypatch):
+def test_the_environment_comes_from_the_key_in_lower_case_and_env_name_may_repeat_it(sent, monkeypatch):
     sim(monkeypatch, "Sim-A")
     cli.main([*PAST, "--env-name", "SIM-a"])
     assert "env=sim-a " in runs_log()
@@ -114,7 +111,7 @@ def test_the_environment_name_is_compared_without_regard_to_case(sent, monkeypat
 def test_a_send_is_recorded_and_the_same_window_cannot_be_sent_twice(sent, monkeypatch):
     sim(monkeypatch, "sim-a")
     cli.main(PAST)
-    assert sent == ["key-1"]
+    assert sent == ["sim-a:key-1"]
     (line,) = runs_log().splitlines()
     assert " concierge-sim " in line and "env=sim-a " in line and "status=" not in line
     assert "window=2025-01-06T12:00:00Z..2025-01-06T13:00:00Z" in line
@@ -139,7 +136,7 @@ def test_a_dry_run_warns_about_an_overlap_with_runs_log_and_stays_quiet_about_a_
     cli.main(["--start", "2025-01-06T13:00Z", "--hours", "1", "--max-age-days", "99999", "--dry-run"])
     assert "WARNING" not in capsys.readouterr().out
     # a dry run needs no key: --env-name alone names the environment to check
-    monkeypatch.delenv("SIM_HONEYCOMB_API_KEY"); monkeypatch.delenv("SIM_HONEYCOMB_ENV_NAME")
+    monkeypatch.delenv("SIM_HONEYCOMB_API_KEY")
     cli.main([*PAST, "--env-name", "SIM-A", "--dry-run"])
     assert "WARNING: the window overlaps" in capsys.readouterr().out
     cli.main([*PAST, "--dry-run"])

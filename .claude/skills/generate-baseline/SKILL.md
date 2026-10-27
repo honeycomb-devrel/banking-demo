@@ -10,7 +10,7 @@ Sends normal traffic (no spikes) with `card_auth.baseline`. Only root spans are 
 ## Rules
 - Never overlap a window that already has data. Overlap mixes runs and breaks BubbleUp.
 - Never add per-run varying tags. `run.id` is the only one. Keep `service.version` as is.
-- Never print `HONEYCOMB_API_KEY`. A real run also needs `HONEYCOMB_ENV_NAME=ai-in-finance` in `.env`; the run refuses a window that overlaps another baseline in `runs.log`, ends less than 1 h ago, or starts over 30 days ago.
+- Never print `HONEYCOMB_API_KEY`.  the run refuses a window that overlaps another baseline in `runs.log`, ends less than 1 h ago, or starts over 30 days ago.
 - Never put "moov" in telemetry.
 
 ## Steps

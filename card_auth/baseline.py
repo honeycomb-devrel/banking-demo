@@ -6,7 +6,7 @@ Usage:
 Prints the run.id at the end. Pass that run.id to card_auth.outliers so the
 outliers carry the same run.id as their baseline.
 
-A real run needs HONEYCOMB_API_KEY and HONEYCOMB_ENV_NAME (the environment that key belongs to) in .env. It builds every trace in memory,
+A real run needs HONEYCOMB_API_KEY in .env; the environment name comes from Honeycomb's answer for that key. It builds every trace in memory,
 checks them, sends the root spans, and only then writes the final line of runs.log; a `status=pending` line stands in until the send is over.
 """
 import argparse, math, random

@@ -11,7 +11,7 @@ Usage:
 
 Use the baseline's run.id, so run.id does not show up in BubbleUp.
 
-A real run needs HONEYCOMB_API_KEY and HONEYCOMB_ENV_NAME in .env, like card_auth.baseline. A spike may not overlap an earlier outliers run
+A real run needs HONEYCOMB_API_KEY in .env, like card_auth.baseline. A spike may not overlap an earlier outliers run
 for the same environment (it lies on top of baseline data on purpose, so baseline runs do not count).
 """
 import argparse, math, random

@@ -37,7 +37,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `validate.py` | The offline checks R1-R9 and `collect()`. |
 | `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log` (the line holds `seed=`, `customer_seed=`, `customers=`, `per_day=`, `story=` and `runaway=`, so a run can be rebuilt from it). `--customers` is at most 480 (the number of different names). `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
 | `beats.py` | Story beats: time windows with more traffic, a different intent mix, more 429s or timeouts on one tool, slower tools, a buggy app version, worse eval scores, and 5-8 runaway valuation conversations a day. `STORY` has the month 2026-08-21..09-22 (rate-limit afternoon, trades-service slow, two busy mornings, portfolio-service timeouts, an app-version hang, lower answer quality), the 2026-09-22..10-06 two weeks, and 2026-10-13..10-21 (every beat once, runaway valuations on every day up to 10-20, and the `agent_bug` beat from 10-19T17:00Z to 10-21T04:00Z, see "Outcomes and the one-error rule"). Off unless `--story`. |
-| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14` (the environment comes from `SIM_HONEYCOMB_ENV_NAME`; `--env-name` may repeat it): one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
+| `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14` (the environment comes from the key; `--env-name` may repeat it): one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
 
 ## Tests
 
@@ -53,7 +53,7 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 | --- | --- |
 | `test_validate.py` | Each rule R1-R9 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
 | `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned, runaway, agent bug); one error chain per timeout and the tagged DB span that outlives it; hang-up lengths and the server spans that end after the client; the conversation id only on agent and model spans; evaluation records and feedback events are stamped at the end of the span they belong to and follow the outcome; customers, app versions and the volume shape. |
-| `test_concierge_cli.py` | The guards before a send (1 h rule, age limit, key and environment name, never `trading-system-app` in any capitalisation, no overlap with `runs.log`, also as a dry-run warning), what is written to `runs.log`, and that a rejected or half-sent batch leaves a `failed` or `partial` line that still blocks the window. |
+| `test_concierge_cli.py` | The guards before a send (1 h rule, age limit, key, never `trading-system-app` in any capitalisation, no overlap with `runs.log`, also as a dry-run warning), what is written to `runs.log`, and that a rejected or half-sent batch leaves a `failed` or `partial` line that still blocks the window. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, the offline checks, the platform weights of `pick`, and both command lines with the same guards as the Concierge. |
 | `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span; an unknown flag sends nothing; a send is logged and not repeated by accident. |
 | `test_common.py` | UTC parsing, `.env` loading (an empty variable does not hide the file), endpoint, and `runs.log` overlap rules. |
@@ -270,20 +270,17 @@ cp .env-example .env                           # then fill in the keys; never co
 | Variable | Purpose |
 | --- | --- |
 | `HONEYCOMB_API_KEY` | Ingest key, env `ai-in-finance`. Used by the card-auth and `legacy/` scripts. |
-| `HONEYCOMB_ENV_NAME` | `ai-in-finance`. Needed to send with `card_auth`; written to `runs.log` as `env=`. |
 | `TRADING_HONEYCOMB_API_KEY` | Ingest key, env `trading-system-app`. Used by `tools/emit_trading_evals.py`. |
-| `TRADING_HONEYCOMB_ENV_NAME` | Must be `trading-system-app`; the tool refuses any other name. |
 | `SIM_HONEYCOMB_API_KEY` | Ingest key for the simulation environment `simulated-ai-in-finance-demo` (O0, done). Project secret; `.agents/resume` writes it to `.env`. |
-| `SIM_HONEYCOMB_ENV_NAME` | `simulated-ai-in-finance-demo`. Needed to send with `concierge`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Default `https://api.honeycomb.io`. EU: `https://api.eu1.honeycomb.io`. |
 
-Each `*_ENV_NAME` names the Honeycomb environment that the key next to it belongs to. The guards (overlap with `runs.log`, never `trading-system-app`) compare this name, in lower case, so a typed `--env-name` cannot defeat them: it may only repeat the name from `.env`, and a send without the name is refused. A dry run works without a key; it uses `--env-name` for the overlap check when `.env` has no name. A variable that is set but empty counts as not set.
+Honeycomb sends data to the environment its key belongs to, so the scripts ask Honeycomb (read-only `GET /1/auth`) which environment a key belongs to and use that name, in lower case, for `runs.log` (`env=`), the overlap guard and the `trading-system-app` check. `--env-name` is optional and may only repeat it; a typo is an error. A dry run works without a key (it then uses `--env-name` for the overlap check). A variable that is set but empty counts as not set.
 
 ## Orb setup
 
 - `.agents/setup` unshallows the git clone, installs `requirements.txt` and `requirements-dev.txt`, and checks that the OTel imports work (including the in-memory span exporter that offline checks use).
 - `.agents/resume` writes `.env` from orb secrets when `.env` is missing. It never overwrites an existing file.
-- Add `SIM_HONEYCOMB_API_KEY` and `SIM_HONEYCOMB_ENV_NAME` as project secrets in Amp settings (and `HONEYCOMB_ENV_NAME`, `TRADING_HONEYCOMB_ENV_NAME` for the other two keys), then run `amp orb restart-processes`.
+- Add `SIM_HONEYCOMB_API_KEY` as a project secret in Amp settings, then run `amp orb restart-processes`.
 - To query Honeycomb from an orb, use the `honeycomb-mcp` tools (team `rimple-and-pals`). The Dogfood servers are not used by this project.
 - The repo has no web servers, so there is no `.amp/services.yaml`.
 - Long backfills (many minutes) should run as `amp orb service start <name> --command '...'`, not in the foreground or with `nohup`.

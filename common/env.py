@@ -21,10 +21,13 @@ def load_env(path=None):
                 os.environ[k] = v.strip("\"'")
 
 
+def api_base():
+    return (os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or DEFAULT_ENDPOINT).rstrip("/")
+
+
 def otlp_url(signal):
     """OTLP/HTTP URL for 'traces' or 'logs'."""
-    base = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or DEFAULT_ENDPOINT
-    return f"{base.rstrip('/')}/v1/{signal}"
+    return f"{api_base()}/v1/{signal}"
 
 
 def require_key(name):

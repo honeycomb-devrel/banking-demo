@@ -202,8 +202,7 @@ class TestCommandLines:
         """A key and an environment name in place, and a fake exporter that records what a run sends."""
         FakeExporter.instances, FakeExporter.reject = [], False
         monkeypatch.setattr(m, "OTLPSpanExporter", FakeExporter)
-        monkeypatch.setenv("HONEYCOMB_API_KEY", "key-1")
-        monkeypatch.setenv("HONEYCOMB_ENV_NAME", "AI-in-Finance")
+        monkeypatch.setenv("HONEYCOMB_API_KEY", "AI-in-Finance:key-1")
         yield
         m.init(None)
 
@@ -217,7 +216,7 @@ class TestCommandLines:
         baseline.main(["--start", "2025-01-06T12:00Z", "--hours", hours, "--rate", "2", *self.OLD, *more])
 
     def test_dry_run_prints_the_window_and_needs_no_key_and_writes_nothing(self, capsys, monkeypatch):
-        monkeypatch.delenv("HONEYCOMB_API_KEY"); monkeypatch.delenv("HONEYCOMB_ENV_NAME")
+        monkeypatch.delenv("HONEYCOMB_API_KEY")
         baseline.main(["--start", "2025-01-06T12:00Z", "--hours", "2", "--rate", "0.5", "--dry-run", *self.OLD])
         assert "2025-01-06T12:00:00Z -> 2025-01-06T14:00:00Z (2.0 h, ~3600 traces)" in capsys.readouterr().out
         assert not runlog.RUNS_LOG.exists() and self.sent() == []
@@ -245,13 +244,15 @@ class TestCommandLines:
         with pytest.raises(SystemExit, match="at least one"):
             outliers.main(["--run-id", "r", "--dry-run"])
 
-    @pytest.mark.parametrize("variable,message", [("HONEYCOMB_API_KEY", "HONEYCOMB_API_KEY"), ("HONEYCOMB_ENV_NAME", "HONEYCOMB_ENV_NAME")])
-    def test_sending_needs_the_key_and_the_name_of_its_environment(self, monkeypatch, variable, message):
-        monkeypatch.delenv(variable)
-        with pytest.raises(SystemExit, match=message):
-            self.base()
-        with pytest.raises(SystemExit, match=message):
-            outliers.main(["--run-id", "r", "--major", "2025-01-06T14:00Z", *self.OLD])
+    def test_sending_needs_a_key_that_honeycomb_knows(self, monkeypatch):
+        for key, message in ((None, "HONEYCOMB_API_KEY"), ("unknown", "Could not ask Honeycomb")):
+            monkeypatch.delenv("HONEYCOMB_API_KEY", raising=False)
+            if key:
+                monkeypatch.setenv("HONEYCOMB_API_KEY", key)
+            with pytest.raises(SystemExit, match=message):
+                self.base()
+            with pytest.raises(SystemExit, match=message):
+                outliers.main(["--run-id", "r", "--major", "2025-01-06T14:00Z", *self.OLD])
         assert self.log() == [] and self.sent() == []
 
     def test_baseline_then_outliers_share_one_run_id_send_only_roots_and_are_recorded_with_their_environment(self):
@@ -264,7 +265,7 @@ class TestCommandLines:
         spans = self.sent()
         assert n > 20 and len(spans) == n and all(s.parent is None for s in spans)   # one span per trace: the children were only checked
         assert {s.name for s in spans} == {"card_present purchase", "ecommerce checkout"}
-        assert FakeExporter.instances[0].headers == {"x-honeycomb-team": "key-1"}
+        assert FakeExporter.instances[0].headers == {"x-honeycomb-team": "AI-in-Finance:key-1"}
 
         FakeExporter.instances = []
         outliers.main(["--run-id", run_id, "--moderate", "2025-01-06T12:30Z", "--major", "2025-01-06T14:00Z", *self.OLD])
@@ -281,9 +282,9 @@ class TestCommandLines:
         self.base()
         with pytest.raises(SystemExit, match="overlaps a run already in runs.log"):
             self.base()
-        monkeypatch.setenv("HONEYCOMB_ENV_NAME", "other-env")
+        monkeypatch.setenv("HONEYCOMB_API_KEY", "other-env:key-2")
         self.base()
-        monkeypatch.setenv("HONEYCOMB_ENV_NAME", "AI-IN-FINANCE")     # another capitalisation of the first environment
+        monkeypatch.setenv("HONEYCOMB_API_KEY", "AI-IN-FINANCE:key-3")     # another capitalisation of the first environment
         with pytest.raises(SystemExit, match="overlaps a run already in runs.log"):
             self.base()
         baseline.main(["--start", "2025-01-06T13:00Z", "--hours", "0.01", "--rate", "2", *self.OLD])

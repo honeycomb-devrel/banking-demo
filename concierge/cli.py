@@ -76,8 +76,8 @@ def main(argv=None):
     ap.add_argument("--customer-seed", type=int, help="seed for the customer pool (default: the run seed, so pass it to get the same people); keep it fixed to get the same people on every day")
     ap.add_argument("--story", action="store_true", help="apply the story beats in concierge/beats.py")
     ap.add_argument("--runaway", metavar="MIN-MAX", help="start MIN-MAX runaway valuation conversations per 24 h in this window (a trial outside the story dates; works with or without --story)")
-    ap.add_argument("--env-name", help="optional: Honeycomb environment name; it must equal SIM_HONEYCOMB_ENV_NAME in .env, which names the environment "
-                    "SIM_HONEYCOMB_API_KEY belongs to (a dry run uses it for the runs.log overlap check when .env has no name)")
+    ap.add_argument("--env-name", help="optional: it must be the environment SIM_HONEYCOMB_API_KEY belongs to (Honeycomb tells the name from the key); "
+                    "a dry run without a key uses it for the runs.log overlap check")
     ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a window that starts longer ago than this (default %(default)s)")
     ap.add_argument("--dry-run", action="store_true", help="build and check everything, send nothing")
     a = ap.parse_args(argv)

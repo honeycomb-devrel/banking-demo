@@ -19,7 +19,7 @@ def main(argv=None):
     ap.add_argument("--per-day", type=float, default=250, help="conversations on an average weekday")
     ap.add_argument("--seed", type=int, help="day i uses seed + i (default: every day draws its own fresh random seed, recorded in runs.log)")
     ap.add_argument("--customer-seed", type=int, default=1)
-    ap.add_argument("--env-name", help="optional: must equal SIM_HONEYCOMB_ENV_NAME in .env (see concierge --help)")
+    ap.add_argument("--env-name", help="optional: must be the environment of SIM_HONEYCOMB_API_KEY (see concierge --help)")
     ap.add_argument("--max-age-days", type=int, default=guards.MAX_AGE_DAYS, help="refuse a day that starts longer ago than this (default %(default)s)")
     ap.add_argument("--no-story", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
