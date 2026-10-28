@@ -6,7 +6,7 @@ import pytest
 
 from common import runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
-from concierge import backfill, cli
+from concierge import backfill, beats, cli
 
 PAST = ["--start", "2025-01-06T12:00Z", "--hours", "1", "--per-day", "100", "--max-age-days", "99999", "--no-stories"]   # the guards do not care about stories
 
@@ -118,8 +118,9 @@ def test_only_the_stories_named_play_and_no_stories_plays_none_and_the_two_optio
 
 def test_a_showcase_plays_every_story_once_in_dense_even_traffic_and_every_story_leaves_its_mark(sent, capsys):
     out = run_dry(capsys, "2025-01-06T00:00Z", 6, "--showcase", "--story-seed", "4", "--showcase-rate", "100")
-    assert "showcase: 8 stories one after another, story seed 4" in out and "validation passed" in out
-    assert len(re.findall(r"^  \S+ begins .*\(instead of", out, re.M)) == 8
+    n = len(beats.STORIES)
+    assert f"showcase: {n} stories one after another, story seed 4" in out and "validation passed" in out
+    assert len(re.findall(r"^  \S+ begins .*\(instead of", out, re.M)) == n
     convs = int(re.search(r"conversations: (\d+)", out).group(1))
     assert 450 < convs < 700                                                      # 100 an hour for the usable 5 h 40 min, plus the market-sell-off's extra
     outcomes = eval(re.search(r"turn outcomes: (\{.*\})", out).group(1))

@@ -117,6 +117,20 @@ An audit of the week 10-13..10-20 (3,854 turns) found no child after its parent 
 
 Send and audit (#23): the day 2026-10-20T04:00Z..10-21T04:00Z (`--story portfolio-specialist-totals-bug@2026-10-19T17:00Z --customer-seed 1 --per-day 250`, the same options as `concierge.backfill`; the seed is random, printed by the dry run, and the send reuses that seed) goes into the environment only with the owner's go-ahead. Then the audit queries run on that day: children after parent, exceptions after their span, evaluation records against the `invoke_agent` end, `invoke_agent` without output, error spans per timeout trace, `gen_ai.conversation.id` on non-agentic spans, abandoned durations, `agent_bug` conversations, and events per day against the estimate. Done when the docs match the code and the audit shows 0 violations apart from the two allowed cases.
 
+## O12. Back-office traces behind a queue and a ticket (issue #35)
+
+Non-agentic traces with 20-220 spans for the data in `simulated-ai-in-finance-demo` (the best of the card-authorization traces has 18). Described in `README.md` ("Back office"):
+
+- the three confirm tools put a message on a queue and answer with a ticket; the agent code and the other tools are unchanged;
+- workers, retries, dead letters, nightly pricing, sweep and settlement runs, the card account (funding, sweeps, declines `51`), and the app's status requests are traces of their own;
+- five stories (`payday-sweep-burst`, `venue-slow-afternoon`, `sweep-worker-stuck`, `bank-outage-ach-returns`, `settlement-fails-spike`) and validator rules R10-R14.
+
+Done when: `python3 -m pytest` is green, a dry run prints the back-office report and `--trees` samples, and (with the owner's go-ahead) a real send shows, on the
+environment, top traces far above 18 spans from at least four root span names with `none.gen_ai.operation.name exists`, the new services in `COUNT` by `service.name`,
+`queue.wait_ms` over time with the payday burst, one `ticket.id` found in the Concierge trace, its worker trace(s) and its status requests, and a decline `51` explained
+by a slow `funding.request`. Status: code done; not sent. Open decision (owner): the days 10-13..10-21 are already in the environment and in `runs.log`, so the overlap guard
+refuses to add back-office traces to them. Either send new days only, or `env-reset` and resend the week as on 10-21.
+
 ## Later / open questions
 
 - Clean up the legacy `legacy/card_auth_traffic*.py` scripts once the card-auth demo no longer needs them.

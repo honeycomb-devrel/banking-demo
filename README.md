@@ -13,7 +13,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | Path | What it does | Status |
 | --- | --- | --- |
 | `card_auth/` | Card-authorization traces (POS and web checkout) with latency spikes. Env `ai-in-finance`. `model.py` is the shared model, `baseline.py` and `outliers.py` are the command lines. | In use. Driven by the `generate-baseline` and `generate-outliers` skills in `.claude/skills/`. |
-| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R9, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use. After the last `env-reset` (2026-10-21T02:38Z) `simulated-ai-in-finance-demo` holds only 2026-10-13T04:00Z..10-21T04:00Z (eight day runs, see `runs.log`: seven sent on 2026-10-21 and 10-20..10-21 sent on 2026-10-27); everything sent before the reset is gone, including the August month and the 09-22..10-06 weeks. Honeycomb drops each event about 60 days after its timestamp, so the oldest day (10-13) expires around 12-12. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
+| `concierge/` | Multi-turn Android Concierge conversations across split services (`concierge-android`, `concierge-api`, `concierge-orchestrator`, four `*-specialist`, `portfolio/trades/transfers-service`, `concierge-evals`). Builds in memory, checks rules R1-R14, then sends. Run with `python3 -m concierge --dry-run ...`. See "Concierge package" below. | In use. After the last `env-reset` (2026-10-21T02:38Z) `simulated-ai-in-finance-demo` holds only 2026-10-13T04:00Z..10-21T04:00Z (eight day runs, see `runs.log`: seven sent on 2026-10-21 and 10-20..10-21 sent on 2026-10-27); everything sent before the reset is gone, including the August month and the 09-22..10-06 weeks. Honeycomb drops each event about 60 days after its timestamp, so the oldest day (10-13) expires around 12-12. The rebalance tools and the tool-backend spans are invented; the real app has no data for them. |
 | `tools/emit_trading_evals.py` | Sends `gen_ai.evaluation.result` log records for two hand-picked real traces in `trading-system-app`. Run with `python3 -m tools.emit_trading_evals <target>`. | In use. Fixed, see "Known pitfalls". |
 | `common/` | Shared helpers: `.env` and endpoint (`env.py`), UTC time (`timeutil.py`), `runs.log` (`runlog.py`), the checks before a send (`guards.py`), batched export (`send.py`). | In use. |
 | `legacy/` | Earlier versions and one-off stories of the card-auth demo (`card_auth_traffic*.py`, `card_auth_trace.py`, `slow_payment_trace.py`) and the one-message-per-trace Concierge prototype (`concierge_traffic.py`, not the shape of the real app, see below). Run as `python3 -m legacy.<name>`. Most have no `--dry-run` and send as soon as they run. | Legacy. Keep for reference. No tests. |
@@ -30,13 +30,15 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `runtime.py` | State of one run (random source `R`, in-memory exporters, providers) and the span helpers `start`, `end`, `leaf`, `log`. |
 | `customers.py` | Customers: device, portfolio, habits, app version by day. |
 | `script.py` | What a customer says at each step and what the agents answer (`plan_for`). |
-| `turn.py` | One message as one trace across the services (`Turn`). |
+| `turn.py` | One message as one trace across the services (`Turn`). The three confirm tools also put a message on a queue there (see "Back office"). |
+| `backoffice.py` | The queues, workers, nightly runs and ticket status requests behind the confirm tools (`run`, `report`). Builds after the conversations; draws only from its own random source `BO`. |
+| `processes.py` | One builder per back-office process: order execution, rebalance execution, cash transfer, ACH return, cash sweep, funding, card purchase, nightly pricing / sweep / settlement runs, ticket status request. |
 | `evals.py` | Evaluation log records after each Concierge run. |
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
-| `validate.py` | The offline checks R1-R9 and `collect()`. |
-| `cli.py` | `python3 -m concierge`: report, guards, send, `runs.log` (the line holds `seed=`, `customer_seed=`, `customers=`, `per_day=`, `story=` and `runaway=`, so a run can be rebuilt from it). `--customers` is at most 480 (the number of different names). `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
-| `beats.py` | Stories: named scenarios that change traffic, outcomes, latency or eval scores for a while. A story (`STORIES`) is beats at offsets in hours from its own start; it has no calendar dates. **A run plays every story by default, each at random times:** per story, a slot of 7 or 14 days gets a random number of runs (for example 1-3 a week for `rate-limit-afternoon`, 1 per 14 days for `app-hangs-on-send`), on random days at a random time inside the story's own hours (the sell-off at the 13Z open, the release bug on a weekday afternoon), so the count and the gaps vary. A story never overlaps itself, and two stories never begin within an hour of each other. The times come from the story seed (`--story-seed`, default fresh and random, printed and recorded as `story_seed=` in `runs.log`) and the clock, never from the window asked about, so the day-by-day runs of a backfill agree and a story that runs across midnight is in both days. `--story NAME` plays only that story (random times); `--story NAME@TIME` plays it once at TIME; `--no-stories` plays none; `--list-stories` prints them. **`--showcase`** plays every story (or the `--story NAME` ones) once, one after another, in dense even traffic (`--showcase-rate`, default 240 conversations an hour), to build a short file that shows them all: the window sets the scale, one factor shrinks every story (none below 2 min, none longer than real), so 1 h compresses the stories about 1:465 and 24 h about 1:10, and a longer window shows more of each arc; the order and the gaps are random (`--story-seed`). The last 20 min of any window take no new conversations. The stories: `rate-limit-afternoon`, `trades-service-slow`, `market-sell-off`, `busy-rebalance-morning`, `portfolio-service-timeouts`, `app-hangs-on-send` (the newest release in `catalog.RELEASES` when it begins), `prompt-change-lowers-quality` and `portfolio-specialist-totals-bug`. The runaway valuation conversations (`RUNAWAY_PER_DAY`) are not a story: every run has them. |
+| `validate.py` | The offline checks R1-R14 and `collect()`. |
+| `cli.py` | `python3 -m concierge`: report (`--trees` adds one sample span tree for each back-office process), guards, send, `runs.log` (the line holds `seed=`, `customer_seed=`, `customers=`, `per_day=`, `story=` and `runaway=`, so a run can be rebuilt from it). `--customers` is at most 480 (the number of different names). `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
+| `beats.py` | Stories: named scenarios that change traffic, outcomes, latency or eval scores for a while. A story (`STORIES`) is beats at offsets in hours from its own start; it has no calendar dates. **A run plays every story by default, each at random times:** per story, a slot of 7 or 14 days gets a random number of runs (for example 1-3 a week for `rate-limit-afternoon`, 1 per 14 days for `app-hangs-on-send`), on random days at a random time inside the story's own hours (the sell-off at the 13Z open, the release bug on a weekday afternoon), so the count and the gaps vary. A story never overlaps itself, and two stories never begin within an hour of each other. The times come from the story seed (`--story-seed`, default fresh and random, printed and recorded as `story_seed=` in `runs.log`) and the clock, never from the window asked about, so the day-by-day runs of a backfill agree and a story that runs across midnight is in both days. `--story NAME` plays only that story (random times); `--story NAME@TIME` plays it once at TIME; `--no-stories` plays none; `--list-stories` prints them. **`--showcase`** plays every story (or the `--story NAME` ones) once, one after another, in dense even traffic (`--showcase-rate`, default 240 conversations an hour), to build a short file that shows them all: the window sets the scale, one factor shrinks every story (none below 2 min, none longer than real), so 1 h compresses the stories about 1:465 and 24 h about 1:10, and a longer window shows more of each arc; the order and the gaps are random (`--story-seed`). The last 20 min of any window take no new conversations. The stories: `rate-limit-afternoon`, `trades-service-slow`, `market-sell-off`, `busy-rebalance-morning`, `portfolio-service-timeouts`, `app-hangs-on-send` (the newest release in `catalog.RELEASES` when it begins), `prompt-change-lowers-quality` and `portfolio-specialist-totals-bug`, and five back-office stories (see "Back office"): `payday-sweep-burst`, `venue-slow-afternoon`, `sweep-worker-stuck`, `bank-outage-ach-returns` and `settlement-fails-spike`. The runaway valuation conversations (`RUNAWAY_PER_DAY`) are not a story: every run has them. |
 | `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14` (the environment comes from the key; `--env-name` may repeat it): one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. The story times are drawn once for the whole backfill (one story seed, printed); `--story`, `--no-stories` and `--story-seed` work as in `concierge`. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
 
 ## Tests
@@ -51,7 +53,7 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 
 | File | Checks |
 | --- | --- |
-| `test_validate.py` | Each rule R1-R9 of the offline validator: a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
+| `test_validate.py` | Each rule R1-R14 of the offline validator (R10-R14: the back office, see "Back office"): a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
 | `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned, runaway, agent bug); one error chain per timeout and the tagged DB span that outlives it; hang-up lengths and the server spans that end after the client; the conversation id only on agent and model spans; evaluation records and feedback events are stamped at the end of the span they belong to and follow the outcome; customers, app versions and the volume shape. |
 | `test_concierge_cli.py` | The guards before a send (1 h rule, age limit, key, never `trading-system-app` in any capitalisation, no overlap with `runs.log`, also as a dry-run warning), what is written to `runs.log`, and that a rejected or half-sent batch leaves a `failed` or `partial` line that still blocks the window. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, the offline checks, the platform weights of `pick`, and both command lines with the same guards as the Concierge. |
@@ -130,6 +132,70 @@ specialist answers with the error text, the Concierge tells the customer it hit 
 relevance 0.8-0.95, hallucination 0. The story: a PortfolioSpecialist release at its start (p = 0.1 for 11 h), a partial fix 11 h later (p = 0.05 for 24 h), then it is over. Played at
 2026-10-19T17:00Z on a 250-conversation day it gave about 2 on the first evening and 2-3 the next day. Find it with `app.scenario = agent_bug`, or `COUNT` of
 `exception.type` on `execute_event_loop_cycle` in `portfolio-specialist`. The dry run lists the affected conversations.
+
+## Back office (issue #35)
+
+The Concierge traces show the agents. Behind the three **confirm tools** the broker has a back office, and the data has it too: queues and workers, a card
+account next to each brokerage account, nightly runs, and an app that polls for status. All of it is non-agentic: no `gen_ai.*` attribute, no
+`gen_ai.conversation.id`, and every process is a trace of its own (`none.gen_ai.operation.name exists` is true for the whole trace).
+
+```diagram
+Concierge trace                   queue                    trace of its own (worker)               status requests (the app)
+execute_tool apply_transfer       transfers.outbound       process transfers.outbound              GET /v1/tickets/{id}   queued, place 4
+ └ trades|transfers|portfolio     ┌────────────┐           ├ limits, AML, fraud score, vendor      GET /v1/tickets/{id}   processing
+    SERVER ─ DB                   │ messages   │─consume─▶ ├ NACHA entry, bank submit, polls       GET /v1/tickets/{id}   completed
+    └ publish ... (PRODUCER) ─────▶│ per account│           ├ ledger entry, notification
+      "Your ticket is TKT-4F9A21"  └────────────┘           └ ticket update          link to the publish span in all of them
+```
+
+**The agent side.** Nothing changes except the final confirm step: `apply_trade_change`, `apply_transfer` and `apply_rebalance` (`catalog.QUEUE_TOOLS`)
+get one extra PRODUCER span inside the tool backend's SERVER span (the put), the tool result says `Queued as ticket TKT-…`, and the specialist's and the
+Concierge's answers end with `Your ticket is TKT-…`. The agent does not wait. A confirm tool that failed or timed out enqueues nothing. List, propose,
+valuation and form tools, the agent spans, outcomes, scores and the random draw sequence are as before. Queue plus ticket is a demo simplification (a real
+broker would hand out an order id from a synchronous API): it makes the architecture easy to show: enqueue, wait, status, result.
+
+**Queues** (`backoffice.QUEUES`): `orders` (4 workers), `transfers.outbound` (2), `sweeps` (1), `ach.returns` (1), with `*.retry` and `*.dlq` puts. Messages are
+partitioned by `account.id`; one worker owns a partition and takes one message at a time, so one account is worked in order. The wait is the backlog:
+arrivals are the real put times, the service time is the length of the trace just built (`queue.wait_ms` = start of the consumer minus end of the producer
+span; an idle worker needs 0.3-12 s to notice a message). A burst builds a backlog and drains. A failed attempt (venue timeout, bank 503, ledger lock) is
+put back with a back-off and becomes a new trace with a link to the retry put (`queue.attempt` 2, 3); the third failure goes to `*.dlq`, and an operator
+replays 85 % of those 20-120 min later (`queue.replay`). 0.5 % of messages arrive twice: the second delivery ends early (`queue.duplicate`).
+
+| Process (`bo.process`) | Trigger | Shape |
+| --- | --- | --- |
+| `order_execution` | `orders` consumer (a confirmed trade, or one leg of a rebalance) | validate, buying power (a funded customer's shortfall is funded from the card account, **synchronously**), compliance, routing, FIX session with partial fills, allocation, `settlement.instructions` put. 18-43 spans, 6-7 services. |
+| `rebalance_execution` | `orders` consumer (an applied rebalance) | load the proposal, plan, one `orders` put per leg (each leg is an `order_execution` trace linked to it). |
+| `cash_transfer` | `transfers.outbound` consumer | limits, AML screen with a vendor call, fraud score (`model-serving`), then an instant move to or from the card account, or an ACH entry (NACHA, bank submit, status polls). About 30 spans, 8 services. 1.5 % of bank transfers come back hours later as an `ach_return` trace (R01-R03). |
+| `cash_sweep` | `sweeps` consumer; also a nightly run (130-210 spans, 4 lanes of chunks) | balances, program-limit check with the card network, move cash above the target to the card wallet or top the wallet up to its floor. |
+| `balance_event`, `card_purchase` | ambient, through the window | A ledger entry (payroll, dividend) puts a sweep event; a card purchase by a funded customer whose wallet is short asks funding to move money **synchronously** within a 3 s budget (cash, then the money-market fund, then selling securities). Too slow means a decline `51` and `authorization.lost_sale`, and the `funding.request` span says why. |
+| `pricing_valuation`, `settlement` | nightly (pricing 02:00, sweep 03:00, settlement 20:00 US Eastern) | pricing: 24-40 chunks over 4 lanes; settlement: a batch consumer of the day's instructions (a link to each of the first 20), netting, clearing file, 22-48 chunks, provisional credits settled, fails and buy-ins. 100-220 spans, 2-4 minutes. |
+| `ticket_status` | the app, after a confirm answer | see below |
+
+**Card account.** Each customer has a stable card, wallet, floor and target (`customers.card_account`; 35 % are `funded`, 20 % are fully invested). The ids and traits
+come from separate random sources, so the customer pool is the same as before. Where a transfer goes (bank or the card account) is a per-customer trait: the
+transfer chat flow is unchanged.
+
+**Ticket status.** The app's first `GET /v1/tickets/{id}` comes 1-3 s after the answer, then every 2, 4, 8, 15, then 30 s until a final state; 4 % of customers give
+up on any request (15 % while more than 10 messages are ahead of them). A request is a trace of 7-10 spans (client, `concierge-api` auth and session,
+`ticket-status-service`, ticket store, `ops-queue` consumer lag, worker heartbeat, the ledger for a completed ticket) with a link to the publish span. The
+state it reports (`queued` with `queue.position` and `queue.eta_s`, `processing`, `retrying`, `completed`, `failed`, `dead_lettered`) is what the processing
+traces say at the moment the status service reads the store, not a draw (validator R14). Searching one `ticket.id` returns the publish span in the Concierge
+trace, the worker trace(s) with their retries, and the status requests.
+
+**Stories** (`beats.STORIES`, all replayable like the others): `payday-sweep-burst` (60 times the balance changes for 30 min and a slow program-limit check: the
+sweeps queue backs up to minutes and drains), `venue-slow-afternoon` (venue 15 times slower, 25 % timeouts, and card purchases that need selling securities
+decline `51`), `sweep-worker-stuck` (nothing is swept for 90 min, the queue backs up, more purchases need funding), `bank-outage-ach-returns` (80 % of ACH submits
+fail for 2 h, retries and dead letters, then 15 % returns), `settlement-fails-spike` (25 % of chunks of the 20:00 run fail a delivery). The stories show in the
+status requests too (growing `queue.position`, a ticket that sits on `queued`, `dead_lettered`, then `completed` after the replay).
+
+**Validator rules R10-R14** (`validate.back_office`): R10 a process trace is never agentic and has no `gen_ai.*` attribute; R11 a consumer starts after the producer span
+it links to ends, and `queue.wait_ms` is that gap; R12 attempt n+1 starts after attempt n; R13 a ticket has one first-attempt processing trace; R14 a status request
+starts after the put, says what the processing says at that time, and the place in the queue never rises.
+
+**Window rules.** A back-office trace is kept only when all of its spans fit the window; work that would end after it is not built (nothing is sent twice). Backfill
+days are 24 h from 04:00Z, so the 02:00, 03:00 and 20:00 runs each fall inside one day. Orders after the 20:00 settlement run of their day are not in any run. The
+back-office random source is seeded from the run seed, so `--seed N` rebuilds the same data. A day of 250 conversations is about 14k Concierge spans and 9k back-office
+spans (`--trees` prints a sample trace of each process).
 
 ## The current goal
 

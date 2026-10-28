@@ -6,15 +6,38 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from common.timeutil import fmt_utc
 from . import beats
-from .catalog import AGENT_BUG_OUTCOME, AGENT_BUG_TOOL, CHIPS, FLOWS, OUTCOMES, RUNAWAY_FLOW, RUNAWAY_OUTCOME, STEP_INTENT
-from .customers import app_version
+from .catalog import AGENT_BUG_OUTCOME, AGENT_BUG_TOOL, CHIPS, FLOWS, OUTCOMES, QUEUE_TOOLS, RUNAWAY_FLOW, RUNAWAY_OUTCOME, STEP_INTENT
+from .customers import alloc, app_version
 from .evals import emit_evals
-from .runtime import INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
+from .runtime import BO, INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
 from .script import plan_for
 from .turn import Turn, msg_asst, msg_user
 
 
 APPLIED_OUTCOMES = ("ok", "slow_but_ok", "provider_429_retry")  # the outcomes in which the tool call of the turn succeeded
+
+
+def issue_ticket(plan, conv, c, day):
+    """The confirm tools (QUEUE_TOOLS) that worked put their work on a queue and answer at once with a ticket (issue #35). Adds the ticket to the plan: what the
+    back office will do (`kind` and its data), and the id in the tool result and both answers. Draws only from BO, so the conversations are the same without it."""
+    step = plan["step"]
+    if step == "trades_confirm":
+        trade, qty = conv["change"]
+        what = {"kind": "trade", "side": trade["side"], "symbol": trade["symbol"], "qty": qty}
+    elif step == "transfer_confirm":
+        direction, amount = conv["transfer"]
+        what = {"kind": "transfer", "direction": direction, "amount": amount}
+    else:
+        a, target = alloc(c, day), conv["rb"].get("target", {})
+        moves = {k: target[k] - a[k] for k in a if target.get(k, a[k]) != a[k]}
+        if not moves:
+            return
+        what = {"kind": "rebalance", "moves": moves}
+    tid = f"TKT-{BO.getrandbits(32):08X}"
+    plan["ticket"] = {"id": tid, **what}
+    plan["result"] += f" Queued as ticket {tid}."
+    plan["spec_answer"] += f" Your ticket is {tid}."
+    plan["final_answer"] += f" Your ticket is {tid}."
 
 
 def build_conv(c, t_start, runaway=False):
@@ -24,7 +47,7 @@ def build_conv(c, t_start, runaway=False):
     ver = app_version(c, day)
     conn = "wifi" if (c["wifi"] and R.random() < .95) else "cell"
     session = hexid(32)
-    conv = {"id": str(uuid.UUID(int=R.getrandbits(128), version=4)), "cust": c, "conn": conn, "hist": [], "trades": copy.deepcopy(c["trades"]), "turns": []}
+    conv = {"id": str(uuid.UUID(int=R.getrandbits(128), version=4)), "cust": c, "conn": conn, "hist": [], "trades": copy.deepcopy(c["trades"]), "turns": [], "tickets": []}
     res = {"service.name": "concierge-android", "service.version": ver, "deployment.environment.name": "production",
            "session.id": session, "app.installation.id": c["install"], "device.manufacturer": dev[0], "device.model.name": dev[1],
            "device.model.identifier": dev[2], "os.name": "Android", "os.type": "linux", "os.version": dev[3], "android.os.api_level": dev[4],
@@ -33,9 +56,11 @@ def build_conv(c, t_start, runaway=False):
     prov = TracerProvider(resource=_res(res), id_generator=Ids())
     prov.add_span_processor(SimpleSpanProcessor(SPANS))
     tr, lg = tracer("concierge-android", prov), logger_for(res, "concierge-android")
+    conv["res"] = res
     scr = {"app.screen.name": "MainActivity"}
     url = "http://10.0.2.2:8080/chat" if dev[6] else "https://concierge.fakeco.example/chat"
     cli_attrs = {**scr, "http.request.method": "POST", "url.full": url}
+    conv["base_url"] = url.rsplit("/chat", 1)[0]   # the status requests of the app go to the same server
     # app launch, then the first tap a few seconds later
     boot = leaf(tr, "AppStart", INTERNAL, None, t_start, t_start + ms(ln(220, .3)), {"start.type": "cold"})
     log(lg, t_start, "", SeverityNumber.INFO, {"event.name": "session.start", **scr})
@@ -73,7 +98,11 @@ def build_conv(c, t_start, runaway=False):
                 o = "ok"  # a timeout needs a tool call
             if runaway and "runaway" not in conv and o == "abandoned":
                 o = "ok"  # the user stays until the runaway turn
+        if plan["tool"] in QUEUE_TOOLS and o in APPLIED_OUTCOMES:
+            issue_ticket(plan, conv, c, day)
         turn = Turn({}, conv, plan, o, t).run(tr, lg, cli_attrs)
+        if turn.ticket:
+            conv["tickets"].append({**plan["ticket"], **turn.ticket, "answer_at": turn.client_end})
         if o != "abandoned":
             emit_evals(turn)
         conv["turns"].append((t, turn.client_end, STEP_INTENT[step], "chip" if plan["user"].startswith(CHIPS) else "text", o,

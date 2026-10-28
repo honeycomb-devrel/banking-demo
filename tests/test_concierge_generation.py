@@ -383,10 +383,17 @@ class TestShowcase:
 
     def test_a_longer_window_gives_every_story_a_longer_arc_up_to_its_real_length(self):
         def scale(hours): return {n: beats.length(n) * k for n, _, k in self.plan(hours)}
+        capped = lambda n: min(beats.length(n), beats.SHOWCASE_CAP_H)
         short, day, week, huge = scale(1), scale(24), scale(168), scale(1000)
         assert all(short[n] < day[n] < week[n] for n in short if short[n] > 2 / 60 + 1e-9)    # an arc grows with the window
-        assert all(abs(huge[n] - beats.length(n)) < 1e-6 for n in huge)                     # at most the real length: 1000 h do not stretch a story
-        assert all(abs(day[n] / day["market-sell-off"] - beats.length(n) / 3) < 1e-6 for n in day if day[n] > 2 / 60 + 1e-9 and day["market-sell-off"] > 2 / 60)   # one factor, same ratios
+        assert all(abs(huge[n] - capped(n)) < 1e-6 for n in huge)                           # at most the real length, and a long story at most the cap: 1000 h do not stretch a story
+        assert all(abs(day[n] / day["market-sell-off"] - capped(n) / 3) < 1e-6 for n in day if day[n] > 2 / 60 + 1e-9 and day["market-sell-off"] > 2 / 60)   # one factor, same ratios of the capped lengths
+
+    def test_a_long_story_takes_the_room_of_the_cap_so_the_short_ones_get_more(self):
+        six = {n: beats.length(n) * k * 60 for n, _, k in self.plan(6)}              # minutes
+        assert six["app-hangs-on-send"] == pytest.approx(six["prompt-change-lowers-quality"]) == pytest.approx(six["portfolio-specialist-totals-bug"])   # three capped stories
+        assert six["app-hangs-on-send"] / six["payday-sweep-burst"] == pytest.approx(beats.SHOWCASE_CAP_H / .5)
+        assert six["payday-sweep-burst"] > 2.2                                      # a 30 min story in 6 h is above the 2 minute floor (uncapped, it would be squeezed down to the floor)
 
     def test_no_story_is_shorter_than_the_floor_and_the_two_phases_keep_their_proportions(self):
         for n, t, k in self.plan(1):
@@ -788,3 +795,188 @@ class TestScript:
                 assert step == "general" and not p["tool"]
             if p["tool"]:
                 assert p["tool"] in catalog.TOOLS and p["spec_answer"]
+
+
+@pytest.fixture(scope="module")
+def bo_sim():
+    """One day (07:00 Eastern to 07:00 the next day, so it holds market hours, the 20:00 settlement run and the 02:00-03:00 nightly runs)."""
+    return build(seed=21, hours=24, per_day=250)
+
+
+def bo_roots(spans):
+    """The process traces of the back office: their root spans."""
+    return [s for s in spans if s["pid"] is None and "bo.process" in s["a"]]
+
+
+def spans_of(spans, root):
+    return [s for s in spans if s["tid"] == root["tid"]]
+
+
+class TestBackOffice:
+    """Issue #35: the confirm tools hand their work to a queue and return a ticket; workers, nightly runs and the app's status requests are traces of their own."""
+
+    def confirm_spans(self, sim):
+        return [s for s in sim.spans if s["name"] in ("publish orders", "publish transfers.outbound") and s["kind"] == "PRODUCER" and "ticket.id" in s["a"]
+                and s["svc"] in ("trades-service", "transfers-service", "portfolio-service")]
+
+    def test_a_confirm_tool_that_worked_puts_a_message_on_a_queue_and_hands_out_a_ticket(self, bo_sim):
+        puts = self.confirm_spans(bo_sim)
+        assert len(puts) >= 20
+        by_id = {(s["tid"], s["sid"]): s for s in bo_sim.spans}
+        tools = {"trades-service": "apply_trade_change", "transfers-service": "apply_transfer", "portfolio-service": "apply_rebalance"}
+        for p in puts:
+            srv = by_id[(p["tid"], p["pid"])]                                   # the put is inside the tool backend's SERVER span, so R2 holds
+            assert srv["kind"] == "SERVER" and srv["svc"] == p["svc"] and p["end"] <= srv["end"]
+            tool = next(s for s in bo_sim.spans if s["tid"] == p["tid"] and s["name"] == f"execute_tool {tools[p['svc']]}")
+            tid = p["a"]["ticket.id"]
+            assert tid in tool["a"]["gen_ai.tool.call.result"] and srv["a"]["ticket.id"] == tid
+            final = next(s for s in bo_sim.spans if s["tid"] == p["tid"] and s["name"] == "invoke_agent Concierge")
+            assert tid in final["a"]["gen_ai.output.messages"]                   # the customer is told the ticket, not the result
+        assert {p["a"]["messaging.destination.name"] for p in puts} == {"orders", "transfers.outbound"}
+
+    def test_a_confirm_tool_that_failed_enqueues_nothing_and_no_other_tool_does(self, bo_sim):
+        puts = {p["tid"] for p in self.confirm_spans(bo_sim)}
+        queue_puts_by_tools = {s["tid"] for s in bo_sim.spans if s["kind"] == "PRODUCER" and s["svc"].endswith("-service") and s["a"].get("bo.process") is None}
+        assert queue_puts_by_tools == puts
+        traces = by_trace(bo_sim.spans)
+        for tid, ss in traces.items():
+            tool = next((s for s in ss if s["name"].startswith("execute_tool apply_")), None)
+            if tool and (tool["err"] or tool["a"].get("error.type")):
+                assert tid not in puts and "ticket" not in tool["a"].get("gen_ai.tool.call.result", "").lower()
+            if tool and tid in puts:
+                assert not tool["err"]
+        assert not [s for s in bo_sim.spans if s["name"].startswith("execute_tool") and not s["a"]["gen_ai.tool.name"].startswith("apply_")
+                    and s["a"]["gen_ai.tool.name"] != "ask_trades_specialist" and "ticket" in s["a"].get("gen_ai.tool.call.result", "").lower() and s["a"]["gen_ai.tool.name"] in
+                    ("list_pending_trades", "propose_trade_change", "propose_transfer", "propose_rebalance", "get_portfolio_breakdown")]
+
+    def test_the_work_runs_in_traces_of_their_own_that_link_back_and_are_not_agentic(self, bo_sim):
+        agentic = {s["tid"] for s in bo_sim.spans if "gen_ai.operation.name" in s["a"]}
+        by_id = {(s["tid"], s["sid"]): s for s in bo_sim.spans}
+        workers = [s for s in bo_roots(bo_sim.spans) if s["kind"] == "CONSUMER" and s["links"] and "ticket.id" in s["a"] and s["a"]["queue.attempt"] == 1]
+        assert len(workers) >= 20
+        for w in workers:
+            assert w["tid"] not in agentic
+            assert not any(k.startswith("gen_ai.") for s in spans_of(bo_sim.spans, w) for k in s["a"])
+            producer = by_id[w["links"][0]]
+            assert producer["tid"] != w["tid"] and producer["kind"] == "PRODUCER" and producer["a"]["ticket.id"] == w["a"]["ticket.id"]
+            assert w["start"] >= producer["end"] and abs(w["a"]["queue.wait_ms"] - (w["start"] - producer["end"]) / MS) < 1
+        assert not [s for s in bo_sim.spans if s["tid"] in agentic and "bo.process" in s["a"]]
+
+    def test_the_conversations_are_the_same_with_and_without_the_back_office(self):
+        end = START + 6 * 60 * MIN
+        with_bo = generate(START, end, 300, 4)
+        without = generate(START, end, 300, 4, back_office=False)
+        assert [(c["id"], c["cust"]["id"], [t[2:6] for t in c["turns"]]) for c in with_bo] == [(c["id"], c["cust"]["id"], [t[2:6] for t in c["turns"]]) for c in without]
+        assert [c["turns"][0][0] for c in with_bo] == [c["turns"][0][0] for c in without]
+        assert [c["turns"] for c in with_bo] == [c["turns"] for c in without]       # to the nanosecond: the back office draws only from its own random source
+        assert any(c["tickets"] for c in with_bo)
+
+    def test_the_wait_in_a_queue_comes_from_the_backlog(self, monkeypatch):
+        lo = START + 60 * MIN       # 08:00 Eastern, when balance changes are most frequent
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("payday", lo, lo + 30 * MIN, ambient={"sweeps": 300}, bo_slow={"network": 10})])
+        sim = build(seed=22, hours=8, per_day=250)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+        waits = sorted((s["start"], s["a"]["queue.wait_ms"]) for s in bo_roots(sim.spans)
+                       if s["a"].get("messaging.destination.name") == "sweeps" and s["a"]["queue.attempt"] == 1 and not s["a"].get("queue.duplicate"))
+        before = [w for t, w in waits if t < lo]
+        during_end = [w for t, w in waits if lo + 20 * MIN <= t < lo + 80 * MIN]
+        after = [w for t, w in waits if t > lo + 150 * MIN]
+        assert max(before) < 4000 and max(after) < 4000                      # an idle worker picks up within the poll interval
+        assert max(during_end) > 60_000                                       # a minute and more in the queue
+        assert max(w for _, w in waits) > 10 * max(before)
+        peak = max(range(len(waits)), key=lambda i: waits[i][1])
+        assert all(waits[i][1] <= waits[i - 1][1] + 8000 for i in range(peak + 1, min(peak + 20, len(waits))) if waits[i][0] > waits[peak][0] and waits[i][1] > 4000)   # it drains, it does not grow again
+
+    def test_one_account_is_worked_in_order_by_one_worker(self, bo_sim):
+        for q in ("orders", "transfers.outbound", "sweeps"):
+            by_worker = defaultdict(list)
+            for s in bo_roots(bo_sim.spans):
+                if s["a"].get("messaging.destination.name") == q:
+                    by_worker[(s["svc"], s["a"]["messaging.destination.partition.id"] % {"orders": 4, "transfers.outbound": 2, "sweeps": 1}[q])].append(s)
+            assert by_worker
+            for ss in by_worker.values():
+                ss.sort(key=lambda s: s["start"])
+                assert all(a["end"] <= b["start"] for a, b in zip(ss, ss[1:]))   # a worker takes one message at a time
+
+    def test_a_failed_attempt_is_retried_then_dead_lettered_and_an_operator_replays_it(self, monkeypatch):
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("venue down", START, START + 6 * 60 * MIN, bo_fail={"venue_timeout": 1.0})])
+        sim = build(seed=23, hours=6, per_day=400)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+        chains = defaultdict(list)
+        for s in bo_roots(sim.spans):
+            if s["a"].get("messaging.destination.name") == "orders" and "ticket.id" in s["a"] and not s["a"].get("queue.duplicate"):
+                chains[s["a"]["ticket.id"]].append(s)
+        full = [sorted(v, key=lambda s: s["start"]) for v in chains.values() if any(s["a"]["queue.attempt"] == 3 for s in v) and v[0]["a"].get("bo.process") == "order_execution"]
+        assert full
+        by_id = {(s["tid"], s["sid"]): s for s in sim.spans}
+        for v in full:
+            assert [s["a"]["queue.attempt"] for s in v[:3]] == [1, 2, 3]
+            assert [s["a"]["queue.outcome"] for s in v[:3]] == ["retry", "retry", "dead_lettered"]
+            for prev, nxt in zip(v, v[1:]):
+                put = by_id[nxt["links"][0]]
+                assert put["tid"] == prev["tid"] and put["name"] == f"publish orders.{'retry' if prev['a']['queue.outcome'] == 'retry' else 'dlq'}"
+                assert nxt["start"] >= put["end"] and nxt["a"]["queue.wait_ms"] > 4000     # the back-off (or the operator) is the wait
+            vs = [s for s in sim.spans if s["tid"] == v[0]["tid"] and s["name"] == "venue.send_order"]
+            assert len(vs) == 1 and vs[0]["err"] and not v[0]["err"]                   # one error, on the call that failed; the consumer span carries the outcome
+        replays = [s for v in full for s in v if s["a"].get("queue.replay")]
+        assert replays and all(s["a"]["queue.attempt"] > 3 for s in replays)
+
+    def test_status_requests_follow_the_processing_of_their_ticket(self, bo_sim):
+        by_ticket = defaultdict(list)
+        for s in bo_roots(bo_sim.spans):
+            if s["a"]["bo.process"] == "ticket_status":
+                by_ticket[s["a"]["ticket.id"]].append(s)
+        assert len(by_ticket) >= 20
+        order = {"queued": 0, "processing": 1, "retrying": 1, "completed": 2, "failed": 2, "dead_lettered": 2}
+        by_id = {(s["tid"], s["sid"]): s for s in bo_sim.spans}
+        answers = {s["tid"]: s for s in bo_sim.spans if s["name"] == "POST" and s["pid"] is None}
+        final = 0
+        for tid, ps in by_ticket.items():
+            ps.sort(key=lambda s: s["start"])
+            producer = by_id[ps[0]["links"][0]]
+            answer = answers[producer["tid"]]
+            assert 1000 <= (ps[0]["start"] - answer["end"]) / MS <= 3200                # the first request comes 1-3 s after the answer showed the ticket
+            states = [p["a"]["ticket.state"] for p in ps]
+            if "retrying" not in states:
+                assert [order[x] for x in states] == sorted(order[x] for x in states)  # queued -> processing -> done, never backwards
+            gaps = [(b["start"] - a["end"]) / 1e9 for a, b in zip(ps, ps[1:])]
+            assert all(1 <= g <= 40 for g in gaps) and (len(gaps) < 4 or gaps[3] > gaps[0])   # the app backs off
+            final += states[-1] in ("completed", "failed", "dead_lettered")
+        assert final >= len(by_ticket) * .5                                              # most customers stay until the end
+        assert any(s["a"]["ticket.state"] == "queued" and "queue.position" in s["a"] for ss in by_ticket.values() for s in ss)
+
+    def test_every_process_makes_a_trace_of_the_size_the_ticket_asks_for(self, bo_sim):
+        sizes = defaultdict(list)
+        for r in bo_roots(bo_sim.spans):
+            sizes[r["a"]["bo.process"] + ":" + r["name"]].append((len(spans_of(bo_sim.spans, r)), len({s["svc"] for s in spans_of(bo_sim.spans, r)})))
+        for key, lo in (("settlement:process settlement.instructions", 100), ("cash_sweep:sweep.nightly_run", 100), ("pricing_valuation:pricing.nightly", 100),
+                        ("order_execution:process orders", 18), ("cash_transfer:process transfers.outbound", 24), ("card_purchase:card_present purchase", 11)):
+            assert sizes[key] and min(n for n, _ in sizes[key]) >= lo - (13 if key.startswith("order_execution") else 0), key
+        assert max(n for v in sizes.values() for n, _ in v) > 18 * 5                       # the card-authorization traces top out at 18 spans
+        assert max(s for n, s in sizes["order_execution:process orders"]) >= 6 and max(s for n, s in sizes["cash_transfer:process transfers.outbound"]) >= 6
+        assert {"PRODUCER", "CONSUMER", "SERVER", "CLIENT", "INTERNAL"} <= {s["kind"] for s in bo_sim.spans if "bo.process" in s["a"]}
+
+    def test_a_card_purchase_is_declined_when_funding_is_too_slow_and_the_trace_says_why(self, monkeypatch):
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("venue slow", START, START + 6 * 60 * MIN, bo_slow={"venue": 40, "funding": 8})])
+        sim = build(seed=24, hours=6, per_day=250)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+        declines = [r for r in bo_roots(sim.spans) if r["a"]["bo.process"] == "card_purchase" and r["a"]["authorization.response_code"] == "51"]
+        assert declines
+        for r in declines:
+            ss = spans_of(sim.spans, r)
+            fr = next(s for s in ss if s["name"] == "funding.request")
+            assert fr["err"] and fr["a"]["funding.timed_out"] and r["a"]["authorization.lost_sale"]
+            call = next(s for s in ss if s["name"] == "funding.call")
+            assert (call["end"] - call["start"]) / MS <= 3100                        # the issuer's budget is not exceeded
+
+    def test_an_error_is_recorded_once_on_the_call_that_failed(self, bo_sim):
+        for r in bo_roots(bo_sim.spans):
+            if r["a"]["bo.process"] in ("settlement", "card_purchase"):
+                continue
+            errs = [s for s in spans_of(bo_sim.spans, r) if s["err"]]
+            assert not r["err"] and len(errs) <= 2, (r["a"]["bo.process"], [e["name"] for e in errs])   # a call and the server it called, as in a tool timeout
+
+    def test_a_run_without_stories_has_no_payday_burst_and_every_back_office_story_is_listed(self):
+        assert {"payday-sweep-burst", "venue-slow-afternoon", "sweep-worker-stuck", "bank-outage-ach-returns", "settlement-fails-spike"} <= set(beats.STORIES)
+        for name in ("payday-sweep-burst", "venue-slow-afternoon", "sweep-worker-stuck", "bank-outage-ach-returns", "settlement-fails-spike"):
+            assert beats.play(name, START)            # each plays from any start like the older stories do

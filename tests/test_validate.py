@@ -1,4 +1,4 @@
-"""The offline span checker (rules R1-R9, OBJECTIVES.md O3).
+"""The offline span checker (rules R1-R14, OBJECTIVES.md O3; R10-R14 are the back office, issue #35).
 
 Each rule gets a minimal valid trace, then one deliberate break, and the values on both sides of its limit.
 Spans are the plain dicts that concierge.validate.norm_span produces (times in ns).
@@ -15,7 +15,7 @@ HOUR = 60 * MIN
 def span(sid, name, start_ms, end_ms, parent=None, tid=1, svc="svc", err=False, **attrs):
     if name.startswith("invoke_agent"):
         attrs.setdefault("gen_ai.output.messages", "[]")   # an agent run answers; R9 tests remove it
-    return {"tid": tid, "sid": sid, "pid": parent, "name": name, "svc": svc, "err": err, "a": attrs,
+    return {"tid": tid, "sid": sid, "pid": parent, "name": name, "svc": svc, "err": err, "a": attrs, "kind": attrs.pop("kind", "INTERNAL"), "links": attrs.pop("links", []),
             "start": None if start_ms is None else start_ms * MS, "end": None if end_ms is None else end_ms * MS}
 
 
@@ -231,3 +231,78 @@ class TestR7R8Logs:
         else:
             logs[0]["body"] = word
         assert rules(t, logs) == ["R8"]
+
+
+def producer(sid=50, tid=1, t_end=970):
+    """The queue put a confirm tool does inside an agentic trace (a PRODUCER span in the tool backend, here under the chat span at 20-980 ms)."""
+    return span(sid, "publish orders", t_end - 4, t_end, 103, tid=tid, svc="trades-service", kind="PRODUCER", **{"ticket.id": "TKT-1"})
+
+
+def worker_trace(tid=2, t0=1500, wait=530, attempt=1, outcome="completed", link=(1, 50), ticket="TKT-1", base=200, **attrs):
+    """What a queue worker does with a ticket: one CONSUMER root that links to the queue put, with a child. times in ms."""
+    a = {"ticket.id": ticket, "bo.process": "order_execution", "queue.wait_ms": wait, "queue.attempt": attempt, "queue.outcome": outcome, "links": [link], "kind": "CONSUMER", **attrs}
+    return [span(base, "process orders", t0, t0 + 300, tid=tid, svc="order-router", **a),
+            span(base + 1, "order.validate", t0 + 10, t0 + 50, base, tid=tid, svc="order-router")]
+
+
+def poll(tid=3, t0=3000, state="completed", ticket="TKT-1", base=300, **attrs):
+    """One status request of the app: the client root (linked to the queue put) and the service's read of the ticket store at t0 + 60."""
+    return [span(base, "GET", t0, t0 + 200, tid=tid, svc="concierge-android", **{"bo.process": "ticket_status", "ticket.id": ticket, "ticket.state": state, "links": [(1, 50)], "kind": "CLIENT", **attrs}),
+            span(base + 1, "ticket.status", t0 + 60, t0 + 100, base, tid=tid, svc="ticket-status-service", kind="SERVER")]
+
+
+def backoffice(*groups, lo=0, hi=HOUR):
+    return rules(good_trace() + [producer()] + [x for g in groups for x in g], lo=lo, hi=hi)
+
+
+class TestBackOffice:
+    def test_a_worker_trace_and_a_status_request_that_fit_pass(self):
+        assert backoffice(worker_trace(), poll(t0=3000)) == []
+
+    def test_r10_a_process_trace_that_is_agentic_or_has_gen_ai_attributes_fails(self):
+        w = worker_trace()
+        w[1]["a"]["gen_ai.operation.name"] = "chat"
+        assert backoffice(w) == ["R10"]
+        w = worker_trace()
+        inside = span(900, "order.validate", 100, 200, 103, svc="order-router", **{"bo.process": "order_execution"})   # a back-office span in the agentic trace itself
+        assert rules(good_trace() + [inside]) == ["R10"]
+
+    def test_r11_a_consumer_starts_after_the_producer_it_links_to_and_waits_the_gap(self):
+        assert backoffice(worker_trace(t0=1500, wait=530)) == []
+        assert backoffice(worker_trace(t0=969, wait=0)) == ["R11"]            # starts before the queue put ends (970)
+        assert backoffice(worker_trace(t0=1500, wait=900)) == ["R11"]         # queue.wait_ms is not the gap (530 ms)
+        assert backoffice(worker_trace(link=(1, 999))) == ["R11"]             # links to a span that does not exist
+
+    def test_r12_attempt_n_plus_1_follows_attempt_n(self):
+        first = worker_trace(tid=2, t0=1500, attempt=1, outcome="retry", base=200)
+        retry_put = span(210, "publish orders.retry", 1790, 1795, 200, tid=2, svc="order-router", kind="PRODUCER")
+        second = lambda t0: worker_trace(tid=4, t0=t0, wait=t0 - 1795, attempt=2, link=(2, 210), base=400)
+        assert backoffice(first + [retry_put], second(3000)) == []
+        assert backoffice(first + [retry_put], second(1796)) == ["R12"]       # starts before attempt 1 ended (1800)
+        skipped = worker_trace(tid=4, t0=3000, wait=3000 - 1795, attempt=3, link=(2, 210), base=400)
+        assert backoffice(first + [retry_put], skipped) == ["R12"]            # attempt 3 after attempt 1
+
+    def test_r13_a_ticket_has_one_first_attempt_processing_trace(self):
+        again = worker_trace(tid=4, t0=2500, wait=1530, base=400)
+        assert backoffice(worker_trace(), again) == ["R13"]
+        dup = worker_trace(tid=4, t0=2500, wait=1530, base=400, **{"queue.duplicate": True})
+        assert backoffice(worker_trace(), dup) == []                          # a duplicate delivery is dropped, not a second run
+
+    def test_r14_a_status_request_reports_what_the_processing_says_then(self):
+        w = worker_trace(t0=1500)                                             # processing from 1500 to 1800
+        assert backoffice(w, poll(t0=3000, state="completed")) == []
+        assert backoffice(w, poll(t0=3000, state="queued")) == ["R14"]        # the work is done
+        assert backoffice(w, poll(t0=1000, state="queued")) == []             # before the worker took it (the read is at 1060)
+        assert backoffice(w, poll(t0=1420, state="queued")) == []             # the read is at 1480, 20 ms before the worker starts
+        assert backoffice(w, poll(t0=1450, state="processing")) == []         # the read is at 1510, during the work
+        assert backoffice(w, poll(t0=1450, state="queued")) == ["R14"]
+
+    def test_r14_a_status_request_cannot_start_before_the_queue_put(self):
+        assert backoffice(worker_trace(), poll(t0=900)) == ["R14"]            # the put ends at 970
+
+    def test_r14_the_place_in_the_queue_never_rises(self):
+        a = poll(tid=3, t0=1100, state="queued", base=300, **{"queue.position": 4})
+        b = lambda pos: poll(tid=5, t0=1300, state="queued", base=500, **{"queue.position": pos})
+        w = worker_trace(t0=1900, wait=930)
+        assert backoffice(w, a, b(2)) == []
+        assert backoffice(w, a, b(7)) == ["R14"]
