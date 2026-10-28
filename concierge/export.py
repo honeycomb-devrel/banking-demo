@@ -1,6 +1,6 @@
 """Export a built run as OTLP JSONL that the takeout-telemetry replayer can send again and again (`python3 -m concierge --export DIR`).
 
-The directory holds `traces.jsonl`, `logs.jsonl` and `shapes.yaml` (the format contract is in the README, "Export for takeout-telemetry").
+The directory holds `traces.jsonl`, `logs.jsonl`, `shapes.yaml` and `rewrite-manifest.yaml` (the format contract is in the README, "Export for takeout-telemetry").
 Nothing here sends anything. One line is one OTLP/HTTP JSON request body; the lines of a file are in time order of their earliest event, and a
 trace stays in one line unless it is too big for one (then it takes a few neighbouring lines).
 """
@@ -15,6 +15,24 @@ MAX_LINE_BYTES = 1 << 20   # no line is longer than this (1 MiB; Honeycomb takes
 LINE_ITEMS = 200           # traces are put together in one line while the line holds at most this many spans (log records)
 LINE_SPREAD_NS = 10 * 10**9  # ... and their first events are at most this far apart: the replayer sends a line at its earliest event, so a line must not reach far ahead
 FILES = {"traces": "traces.jsonl", "logs": "logs.jsonl"}
+# The replayer rewrites traceId, session.id and gen_ai.conversation.id itself, but not build.id. This manifest, beside the data files, gives build.id a new
+# value in every order (every request id): the readable "build-<start>-" stays and the last segment changes. (One mapping per order, not per pass.)
+REWRITE_MANIFEST = """rewrite-manifest:
+  version: 1
+  scope: per-request
+  applies-to:
+  - traces.jsonl
+  - logs.jsonl
+  rewrite:
+  - attribute: build.id
+    strategy: preserve-prefix
+    separator: '-'
+    keep-segments: -1
+    suffix: hex
+    suffix-length: 6
+  never-rewrite:
+  - service.name
+"""
 _TIME = re.compile(r'"(?:startTimeUnixNano|endTimeUnixNano|timeUnixNano|observedTimeUnixNano)":\s*"(\d+)"')   # what the takeout packer reads as event times
 
 
@@ -22,13 +40,10 @@ def _hex(b64): return base64.b64decode(b64).hex()
 
 
 def _body(signal, items):
-    """One request body (a JSON line) for `items`: hex ids, nanosecond timestamps as strings (protobuf JSON gives both), and `run.id` named `build.id`."""
+    """One request body (a JSON line) for `items`: hex ids, nanosecond timestamps as strings (protobuf JSON gives both)."""
     top, inner, rows = ("resourceSpans", "scopeSpans", "spans") if signal == "traces" else ("resourceLogs", "scopeLogs", "logRecords")
     d = MessageToDict(encode_spans(items) if signal == "traces" else encode_logs(items), use_integers_for_enums=True)
     for res in d[top]:
-        for a in res["resource"]["attributes"]:
-            if a["key"] == "run.id":
-                a["key"] = "build.id"
         for scope in res[inner]:
             for row in scope[rows]:
                 for k in ("traceId", "spanId", "parentSpanId"):
@@ -121,8 +136,9 @@ def write(out_dir, spans, logs, meta, dry_run=False):
     earliest, latest = min(times), max(times)
     text = shapes_yaml(meta, counts, services, earliest, latest)
     if not dry_run:
-        with open(os.path.join(out_dir, "shapes.yaml.tmp"), "w") as f:
-            f.write(text)
-        for name in [*FILES.values(), "shapes.yaml"]:
+        for name, content in (("shapes.yaml", text), ("rewrite-manifest.yaml", REWRITE_MANIFEST)):
+            with open(os.path.join(out_dir, name + ".tmp"), "w") as f:
+                f.write(content)
+        for name in [*FILES.values(), "rewrite-manifest.yaml", "shapes.yaml"]:
             os.replace(os.path.join(out_dir, name + ".tmp"), os.path.join(out_dir, name))
     return {"counts": counts, "longest": longest, "bytes": size, "start": earliest, "end": latest, "services": len(services)}

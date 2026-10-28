@@ -6,10 +6,10 @@ stores use one acquirer (Frontier Fleet Acquiring), and the cards belong to
 several fleet customers.
 
 Usage:
-  python3 -m card_auth.outliers --run-id <baseline run.id> \
+  python3 -m card_auth.outliers --build-id <baseline build.id> \
       --moderate 2026-10-14T02:10Z --major 2026-10-14T05:40Z [--moderate ...] [--dry-run]
 
-Use the baseline's run.id, so run.id does not show up in BubbleUp.
+Use the baseline's build.id, so build.id does not show up in BubbleUp.
 
 A real run needs HONEYCOMB_API_KEY in .env, like card_auth.baseline. A spike may not overlap an earlier outliers run
 for the same environment (it lies on top of baseline data on purpose, so baseline runs do not count).
@@ -26,7 +26,7 @@ KINDS = {"moderate": (10, 4500), "major": (6, 34000)}  # minutes, peak issuer wa
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--run-id", required=True, help="run.id printed by card_auth.baseline")
+    ap.add_argument("--build-id", required=True, help="build.id printed by card_auth.baseline")
     ap.add_argument("--moderate", action="append", default=[], help="UTC spike start (~4-5 s waits)")
     ap.add_argument("--major", action="append", default=[], help="UTC spike start (~30 s waits)")
     ap.add_argument("--rate", type=float, default=0.25, help="affected traces per second during a spike")
@@ -47,7 +47,7 @@ def main(argv=None):
     if a.dry_run:
         return
 
-    m.init(a.run_id)
+    m.init(a.build_id)
     m.rng.seed(random.SystemRandom().getrandbits(64))
 
     n, late_n, to_n = 0, 0, 0
@@ -62,7 +62,7 @@ def main(argv=None):
             t += int(m.rng.expovariate(a.rate) * 1e9)
 
     roots = m.finish(windows)
-    summary = (f"run_id={a.run_id} env={env_name} outlier_traces={n} late={late_n} acquirer_timeouts={to_n} "
+    summary = (f"build_id={a.build_id} env={env_name} outlier_traces={n} late={late_n} acquirer_timeouts={to_n} "
                f"spikes={','.join(f'{k}@{fmt_utc(s)}' for s, k in spikes)} window={','.join(f'{fmt_utc(s)}..{fmt_utc(e)}' for s, e in windows)}")
     run_send("outliers", summary, lambda: m.send(roots, key))
 

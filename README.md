@@ -56,7 +56,7 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 | --- | --- |
 | `test_validate.py` | Each rule R1-R15 of the offline validator (R10-R15: the back office, see "Back office"): a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
 | `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned, runaway, agent bug); one error chain per timeout and the tagged DB span that outlives it; hang-up lengths and the server spans that end after the client; the conversation id only on agent and model spans; evaluation records and feedback events are stamped at the end of the span they belong to and follow the outcome; customers, app versions and the volume shape. |
-| `test_concierge_export.py` | `--export`: hex ids, quoted nanosecond timestamps, one request per line, `service.name` and `build.id` (no `run.id`) on every resource; `shapes.yaml` computed fields equal a recount of the files; same seed, same bytes; line order and size limit; nothing written after a failed validation or in a dry run; the `runs.log` line; `app.story`; the 24 h defaults. |
+| `test_concierge_export.py` | `--export`: hex ids, quoted nanosecond timestamps, one request per line, `service.name` and `build.id` (no `build.id`) on every resource; `shapes.yaml` computed fields equal a recount of the files; same seed, same bytes; line order and size limit; nothing written after a failed validation or in a dry run; the `runs.log` line; `app.story`; the 24 h defaults. |
 | `test_concierge_cli.py` | The guards before a send (1 h rule, age limit, key, never `trading-system-app` in any capitalisation, no overlap with `runs.log`, also as a dry-run warning), what is written to `runs.log`, and that a rejected or half-sent batch leaves a `failed` or `partial` line that still blocks the window. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, the offline checks, the platform weights of `pick`, and both command lines with the same guards as the Concierge. |
 | `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span; an unknown flag sends nothing; a send is logged and not repeated by accident. |
@@ -232,8 +232,8 @@ The files sit side by side in `DIR`, not in a `jsonl/` subfolder: that is what `
 To check a directory: copy it to `<scratch>/out/` and run `python -m packer check --workdir <scratch>` from takeout's `src/packer`; it must say `ready to upload`.
 
 **Format.** Hex ids in lower case (`traceId`, `spanId`, `parentSpanId`, also in links; the SDK's JSON gives base64). Timestamps are quoted nanosecond strings; log records set `timeUnixNano`.
-Every resource has `service.name`. The replayer rewrites `traceId`, `session.id` and `gen_ai.conversation.id` on every repeat. `run.id` is named **`build.id`** in the files (one fixed value
-per export, derived from the options and seeds, so the same seeds give the same bytes); everything else (live sends, `runs.log`, the validator) keeps `run.id`.
+Every resource has `service.name`. The replayer rewrites `traceId`, `session.id` and `gen_ai.conversation.id` on every repeat. `build.id` is named **`build.id`** in the files (one fixed value
+per export, derived from the options and seeds, so the same seeds give the same bytes); everything else (live sends, `runs.log`, the validator) keeps `build.id`.
 **Lines.** Grouped by trace, in time order of the earliest event (the replayer sends a line at that moment and merges the files by it). Neighbouring traces share a line while it holds at most
 200 spans (log records) and their first events are within 10 s; a line is never longer than 1 MiB (`export.MAX_LINE_BYTES`): a bigger trace (a runaway valuation, about 1.25 MB) is cut in halves into
 neighbouring lines. The export prints the longest line of each file (`wc -L`, the lines are ASCII).
@@ -376,7 +376,7 @@ Question: can we send events with future timestamps, so a demo is prepared ahead
 **Rule changes it needs:**
 
 - The "end at least 1 h before now" rule stays for send-now backfills. A stored batch must instead start at or after now.
-- `runs.log` gets a `pending` line (with `env=`, `run.id`, `window=`) so the window is not generated twice, plus `released` and `cancelled` lines. A cancelled run must not block its window.
+- `runs.log` gets a `pending` line (with `env=`, `build.id`, `window=`) so the window is not generated twice, plus `released` and `cancelled` lines. A cancelled run must not block its window.
 - R1 must also check log records. Evaluation records are stamped at the end of the span they score (their `evaluation.judged_at_unix_nano` attribute is 2-8 s later), so they stay inside the window with it. The validator checks log records for R7 and R8 only.
 - R6 (idle gap) is checked on the full batch before it is split into units.
 

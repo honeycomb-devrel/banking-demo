@@ -14,9 +14,13 @@ EVENT_TIME_KEYS = ("startTimeUnixNano", "endTimeUnixNano", "timeUnixNano", "obse
 TIME = re.compile(r'"(?:' + "|".join(EVENT_TIME_KEYS) + r')":"(\d+)"')
 
 
+START = "2026-10-13T04:00Z"   # any date will do: the replayer re-dates the file; the date and hour only decide how busy each hour is (US Eastern clock)
+
+
 def run_export(tmp_path, *more, name="out", rate="30", hours="1", seed="5"):
-    d = tmp_path / name
-    cli.main(["--showcase", "--hours", hours, "--showcase-rate", rate, "--seed", seed, "--story-seed", "3", "--export", str(d), *more])
+    """Run an export into tmp_path/name and return the directory of the shape it wrote."""
+    cli.main(["--start", START, "--showcase", "--hours", hours, "--showcase-rate", rate, "--seed", seed, "--story-seed", "3", "--export", str(tmp_path / name), *more])
+    (d,) = (tmp_path / name).iterdir()
     return d
 
 
@@ -130,11 +134,11 @@ def test_lines_are_in_time_order_hold_a_trace_whole_and_stay_under_the_size_limi
 
 
 def test_nothing_is_written_when_validation_fails_or_for_a_dry_run(tmp_path, monkeypatch):
-    run_export(tmp_path, "--dry-run", name="dry")
+    cli.main(["--start", START, "--showcase", "--hours", "1", "--showcase-rate", "30", "--seed", "5", "--export", str(tmp_path / "dry"), "--dry-run"])
     assert not (tmp_path / "dry").exists() and runs_log() == ""
     monkeypatch.setattr(cli, "validate", lambda *a: ["R2 broken on purpose"])
     with pytest.raises(SystemExit):
-        run_export(tmp_path, name="bad")
+        cli.main(["--start", START, "--showcase", "--hours", "1", "--showcase-rate", "30", "--seed", "5", "--export", str(tmp_path / "bad")])
     assert not (tmp_path / "bad").exists() and runs_log() == ""
 
 
@@ -154,7 +158,7 @@ def test_an_export_is_one_runs_log_line_without_an_environment_that_blocks_no_wi
     d = run_export(tmp_path)
     (line,) = runs_log().splitlines()
     assert line.split()[1] == "export" and "env=" not in line and "seed=5 " in line and "story_seed=3 " in line
-    assert f"build_id={shape(d)['provenance']['build-id']} " in line and "window=2026-10-13T04:00:00Z..2026-10-13T05:00:00Z" in line
+    assert f"build_id={shape(d)['provenance']['build-id']} " in line and "window=2026-10-13T04:00:00Z..2026-10-13T05:2" in line   # 1 h of starts, then about 20 min for the last conversations to finish
     day = parse_utc("2026-10-13T04:00Z")
     assert runlog.find_overlap("simulated-ai-in-finance-demo", day, day + 3600 * 10**9) is None   # a send of the same hours stays possible
 
@@ -167,23 +171,40 @@ def test_the_story_marker_names_the_story_in_force_and_is_off_by_default(tmp_pat
                 a = {x["key"]: x["value"].get("stringValue") for x in sp["attributes"]}
                 found[(sp["traceId"], sp["spanId"])] = (int(sp["startTimeUnixNano"]), a.get("app.story"))
         return found
-    assert {v for _, v in stories(run_export(tmp_path)).values()} == {None}
-    marked = stories(run_export(tmp_path, "--story-marker", name="marked"))
+    plain = run_export(tmp_path)
+    marked_dir = run_export(tmp_path, "--story-marker", name="marked")
+    assert {v for _, v in stories(plain).values()} == {None}
+    marked = stories(marked_dir)
     assert {v for _, v in marked.values()} - {None} <= set(beats.STORIES) and len({v for _, v in marked.values()} - {None}) >= 3
     # a span carries the story whose beat is in force when it starts, and none outside every story
     for t, story in marked.values():
         assert story == beats.story_at(t)
-    texts = (tmp_path / "marked" / "logs.jsonl").read_text()
-    assert '"app.story"' in texts and '"app.story"' not in (tmp_path / "out" / "logs.jsonl").read_text()
+    assert '"app.story"' in (marked_dir / "logs.jsonl").read_text() and '"app.story"' not in (plain / "logs.jsonl").read_text()
 
 
-def test_a_showcase_of_a_day_keeps_the_daytime_shape_real_lengths_and_the_most_customers_and_starts_at_the_anchor(tmp_path):
+def test_a_showcase_of_a_day_keeps_the_daytime_shape_real_lengths_the_most_customers_and_is_a_day_long_pass(tmp_path):
     d = run_export(tmp_path, rate="8", hours="24")
     (line,) = runs_log().splitlines()
-    assert "customers=480 " in line and "daytime=True " in line and "real_up_to_h=7 " in line and "window=2026-10-13T04:00:00Z..2026-10-14T04:00:00Z" in line
-    assert shape(d)["start-time"].startswith("2026-10-13T04:")                              # Eastern midnight (daylight time) on the anchor date
+    assert "customers=480 " in line and "daytime=True " in line and "real_up_to_h=7 " in line and "window=2026-10-13T04:00:00Z..2026-10-14T04:2" in line
+    # the replayer plays passes one capture span (first to last event) apart. Conversations start through the whole 24 h (the window is longer by the time they
+    # need to finish), so the span is 24 h less the gaps at both ends: seconds at the real volume, some minutes at this sparse rate
+    s = shape(d)
+    span = parse_utc(s["end-time"]) - parse_utc(s["start-time"])
+    assert 23 * 3600 * 10**9 < span < 24 * 3600 * 10**9 + 10 * 60 * 10**9 and s["start-time"].startswith("2026-10-13T04:")
     # conversations start by the Eastern clock: the six night hours are a small part of a day
     starts = [int(sp["startTimeUnixNano"]) for l in lines(d, "traces.jsonl") for sp in spans_of(l) if sp["name"] == "POST" and "parentSpanId" not in sp]
     eastern_hour = lambda ns: (ns // (3600 * 10**9) - 4) % 24
     night, day = sum(eastern_hour(t) < 6 for t in starts), sum(8 <= eastern_hour(t) < 20 for t in starts)
     assert len(starts) > 100 and night * 6 < day
+
+
+def test_the_start_is_required_each_shape_has_its_own_directory_and_a_rewrite_manifest_gives_every_order_a_new_build_id(tmp_path):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--showcase", "--hours", "1", "--export", str(tmp_path / "x")])      # no fixed anchor: the start decides the Eastern hour the file begins at
+    assert e.value.code == 2 and not (tmp_path / "x").exists()
+    all_dir = run_export(tmp_path, name="shapes")
+    one = run_export(tmp_path, "--story", "market-sell-off", name="shapes2")
+    assert (all_dir.name, one.name) == ("concierge-all-stories-1h", "concierge-market-sell-off-1h") and shape(one)["name"] == one.name
+    assert {p.name for p in all_dir.iterdir()} == {"traces.jsonl", "logs.jsonl", "shapes.yaml", "rewrite-manifest.yaml"}
+    m = yaml.safe_load((all_dir / "rewrite-manifest.yaml").read_text())["rewrite-manifest"]
+    assert (m["version"], m["scope"]) == (1, "per-request") and [r["attribute"] for r in m["rewrite"]] == ["build.id"] and m["rewrite"][0]["keep-segments"] == -1

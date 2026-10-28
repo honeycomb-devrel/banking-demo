@@ -1,7 +1,7 @@
 """Process-wide state of one generation run (random source, in-memory exporters, tracer providers) and the span helpers.
 
 R, SPANS and LOGS are objects that are never rebound, so other modules can import them by name.
-Seed R with R.seed(); set RUN_ID before the first span is created.
+Seed R with R.seed(); set BUILD_ID before the first span is created.
 """
 import hashlib, json, math, random, uuid
 from opentelemetry._logs import LogRecord
@@ -59,7 +59,7 @@ class BoIds(IdGenerator):  # ids of the back-office spans (and of the span the c
 
 
 _providers = {}
-RUN_ID = "run-unset"  # the CLI sets this before the first span
+BUILD_ID = "build-unset"  # the CLI sets this before the first span
 STORY_MARKER = False  # the CLI sets this before the first span: --story-marker puts app.story on every span and log record
 
 
@@ -85,8 +85,8 @@ def with_marker(p):
 
 def _res(attrs):
     """service.instance.id comes from the attributes and the run id, not from the SDK's random one, so the same seed gives the same data (exports are compared byte by byte)."""
-    iid = str(uuid.UUID(bytes=hashlib.md5(json.dumps([RUN_ID, attrs], sort_keys=True, default=str).encode()).digest()))
-    return Resource.create({"service.instance.id": iid, **attrs, "run.id": RUN_ID})
+    iid = str(uuid.UUID(bytes=hashlib.md5(json.dumps([BUILD_ID, attrs], sort_keys=True, default=str).encode()).digest()))
+    return Resource.create({"service.instance.id": iid, **attrs, "build.id": BUILD_ID})
 def provider(svc, bo=False):
     if (svc, bo) not in _providers:
         p = TracerProvider(resource=_res({"service.name": svc, "service.version": BACKEND_VERSION,

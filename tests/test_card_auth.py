@@ -65,7 +65,7 @@ class TestNormalTraffic:
         for ss in all_traces:
             root = root_of(ss)
             assert root.resource.attributes["service.name"] in ROOTS
-            assert root.resource.attributes["run.id"] == "run-test"
+            assert root.resource.attributes["build.id"] == "run-test"
             by_id = {s.context.span_id: s for s in ss}
             for s in ss:
                 assert s.end_time >= s.start_time
@@ -224,7 +224,7 @@ class TestCommandLines:
     def test_a_window_that_ended_less_than_an_hour_ago_is_refused_and_one_that_ended_an_hour_ago_is_not(self):
         now = time.time_ns()
         for args, fn in ((lambda t: ["--start", fmt_utc(t - 30 * MIN), "--hours", "0.01"], baseline.main),
-                         (lambda t: ["--run-id", "r", "--major", fmt_utc(t - 30 * MIN)], outliers.main)):
+                         (lambda t: ["--build-id", "r", "--major", fmt_utc(t - 30 * MIN)], outliers.main)):
             with pytest.raises(SystemExit, match="less than 1 h"):
                 fn([*args(now), "--dry-run"])             # ended 30 min ago (the outlier spike is 6 min, the baseline 36 s)
             fn([*args(now - 90 * MIN), "--dry-run"])     # ended well over an hour ago
@@ -238,11 +238,11 @@ class TestCommandLines:
         with pytest.raises(SystemExit, match="more than 30 days ago"):
             baseline.main(old(31))
         with pytest.raises(SystemExit, match="more than 30 days ago"):
-            outliers.main(["--run-id", "r", "--major", fmt_utc(time.time_ns() - 31 * day), "--dry-run"])
+            outliers.main(["--build-id", "r", "--major", fmt_utc(time.time_ns() - 31 * day), "--dry-run"])
 
     def test_outliers_need_a_spike(self):
         with pytest.raises(SystemExit, match="at least one"):
-            outliers.main(["--run-id", "r", "--dry-run"])
+            outliers.main(["--build-id", "r", "--dry-run"])
 
     def test_sending_needs_a_key_that_honeycomb_knows(self, monkeypatch):
         for key, message in ((None, "HONEYCOMB_API_KEY"), ("unknown", "Could not ask Honeycomb")):
@@ -252,13 +252,13 @@ class TestCommandLines:
             with pytest.raises(SystemExit, match=message):
                 self.base()
             with pytest.raises(SystemExit, match=message):
-                outliers.main(["--run-id", "r", "--major", "2025-01-06T14:00Z", *self.OLD])
+                outliers.main(["--build-id", "r", "--major", "2025-01-06T14:00Z", *self.OLD])
         assert self.log() == [] and self.sent() == []
 
-    def test_baseline_then_outliers_share_one_run_id_send_only_roots_and_are_recorded_with_their_environment(self):
+    def test_baseline_then_outliers_share_one_build_id_send_only_roots_and_are_recorded_with_their_environment(self):
         self.base()
         (line,) = self.log()
-        run_id = line.split("run_id=")[1].split()[0]
+        build_id = line.split("build_id=")[1].split()[0]
         n = int(line.split("traces=")[1].split()[0])
         assert " baseline " in line and "env=ai-in-finance " in line and "status=" not in line
         assert "window=2025-01-06T12:00:00Z..2025-01-06T12:00:36Z" in line
@@ -268,13 +268,13 @@ class TestCommandLines:
         assert FakeExporter.instances[0].headers == {"x-honeycomb-team": "AI-in-Finance:key-1"}
 
         FakeExporter.instances = []
-        outliers.main(["--run-id", run_id, "--moderate", "2025-01-06T12:30Z", "--major", "2025-01-06T14:00Z", *self.OLD])
+        outliers.main(["--build-id", build_id, "--moderate", "2025-01-06T12:30Z", "--major", "2025-01-06T14:00Z", *self.OLD])
         spans = self.sent()
-        assert {s.resource.attributes["run.id"] for s in spans} == {run_id} and all(s.parent is None for s in spans)
+        assert {s.resource.attributes["build.id"] for s in spans} == {build_id} and all(s.parent is None for s in spans)
         assert {s.attributes["customer.segment"] for s in spans} == {"fleet"}
         assert {s.attributes["merchant.name"] for s in spans} == {"QuickFuel Truck Plaza"}
         out_line = self.log()[1]
-        assert f"run_id={run_id} env=ai-in-finance outlier_traces={len(spans)} " in out_line
+        assert f"build_id={build_id} env=ai-in-finance outlier_traces={len(spans)} " in out_line
         assert "spikes=moderate@2025-01-06T12:30:00Z,major@2025-01-06T14:00:00Z" in out_line
         assert "window=2025-01-06T12:30:00Z..2025-01-06T12:40:00Z,2025-01-06T14:00:00Z..2025-01-06T14:06:00Z" in out_line
 
@@ -292,8 +292,8 @@ class TestCommandLines:
 
     def test_outliers_may_sit_on_a_baseline_window_but_not_on_an_earlier_outlier(self):
         self.base(hours="2")
-        run_id = self.log()[0].split("run_id=")[1].split()[0]
-        spike = lambda *a: outliers.main(["--run-id", run_id, *a, *self.OLD])
+        build_id = self.log()[0].split("build_id=")[1].split()[0]
+        spike = lambda *a: outliers.main(["--build-id", build_id, *a, *self.OLD])
         spike("--moderate", "2025-01-06T12:30Z")
         with pytest.raises(SystemExit, match="overlaps a run already in runs.log"):
             spike("--moderate", "2025-01-06T12:35Z")            # inside the first spike (12:30-12:40)

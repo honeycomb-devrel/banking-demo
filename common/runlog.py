@@ -8,8 +8,8 @@ from .timeutil import fmt_utc, parse_utc
 RUNS_LOG = ROOT / "runs.log"
 
 
-def new_run_id():
-    return f"run-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:6]}"
+def new_build_id():
+    return f"build-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{uuid.uuid4().hex[:6]}"
 
 
 def log_run(kind, summary):

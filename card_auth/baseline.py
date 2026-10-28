@@ -3,8 +3,8 @@
 Usage:
   python3 -m card_auth.baseline --start 2026-10-14T00:00Z --hours 8 [--rate 0.5] [--dry-run]
 
-Prints the run.id at the end. Pass that run.id to card_auth.outliers so the
-outliers carry the same run.id as their baseline.
+Prints the build.id at the end. Pass that build.id to card_auth.outliers so the
+outliers carry the same build.id as their baseline.
 
 A real run needs HONEYCOMB_API_KEY in .env; the environment name comes from Honeycomb's answer for that key. It builds every trace in memory,
 checks them, sends the root spans, and only then writes the final line of runs.log; a `status=pending` line stands in until the send is over.
@@ -36,8 +36,8 @@ def main(argv=None):
     if a.dry_run:
         return
 
-    run_id = runlog.new_run_id()
-    m.init(run_id)
+    build_id = runlog.new_build_id()
+    m.init(build_id)
     m.rng.seed(random.SystemRandom().getrandbits(64))
 
     t, n, late_n = start, 0, 0
@@ -49,7 +49,7 @@ def main(argv=None):
         t += int(m.rng.expovariate(rate) * 1e9)
 
     roots = m.finish([(start, end)])
-    summary = f"run_id={run_id} env={env_name} traces={n} late={late_n} window={fmt_utc(start)}..{fmt_utc(end)}"
+    summary = f"build_id={build_id} env={env_name} traces={n} late={late_n} window={fmt_utc(start)}..{fmt_utc(end)}"
     run_send("baseline", summary, lambda: m.send(roots, key))
 
 
