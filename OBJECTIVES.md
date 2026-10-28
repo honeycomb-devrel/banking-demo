@@ -123,7 +123,8 @@ Non-agentic traces with 20-220 spans for the data in `simulated-ai-in-finance-de
 
 - the three confirm tools put a message on a queue and answer with a ticket; the agent code and the other tools are unchanged;
 - workers, retries, dead letters, nightly pricing, sweep and settlement runs, the card account (funding, sweeps, declines `51`), and the app's status requests are traces of their own;
-- five stories (`payday-sweep-burst`, `venue-slow-afternoon`, `sweep-worker-stuck`, `bank-outage-ach-returns`, `settlement-fails-spike`) and validator rules R10-R14.
+- five stories (`payday-sweep-burst`, `venue-slow-afternoon`, `sweep-worker-stuck`, `bank-outage-ach-returns`, `settlement-fails-spike`) and validator rules R10-R14;
+- (issue #43) a customer can ask the Concierge where a ticket stands: `TicketSpecialist` and its `check_ticket` tool read the state the back office had at that moment (rule R15).
 
 Done when: `python3 -m pytest` is green, a dry run prints the back-office report and `--trees` samples, and (with the owner's go-ahead) a real send shows, on the
 environment, top traces far above 18 spans from at least four root span names with `none.gen_ai.operation.name exists`, the new services in `COUNT` by `service.name`,

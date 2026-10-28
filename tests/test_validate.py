@@ -1,4 +1,4 @@
-"""The offline span checker (rules R1-R14, OBJECTIVES.md O3; R10-R14 are the back office, issue #35).
+"""The offline span checker (rules R1-R15, OBJECTIVES.md O3; R10-R15 are the back office, issues #35 and #43).
 
 Each rule gets a minimal valid trace, then one deliberate break, and the values on both sides of its limit.
 Spans are the plain dicts that concierge.validate.norm_span produces (times in ns).
@@ -306,3 +306,28 @@ class TestBackOffice:
         w = worker_trace(t0=1900, wait=930)
         assert backoffice(w, a, b(2)) == []
         assert backoffice(w, a, b(7)) == ["R14"]
+
+
+def check(tid=6, t0=3000, state="completed", ticket="TKT-1", base=600, links=((1, 50),)):
+    """A check_ticket call inside an agentic turn: the ticket-status-service span that reads the ticket at t0, linked to the queue put. times in ms."""
+    return [span(base, "POST", t0 - 50, t0 + 250, tid=tid, svc="concierge-android"),
+            span(base + 1, "GET /v1/tickets/{ticket_id}", t0, t0 + 100, base, tid=tid, svc="ticket-status-service",
+                 **{"kind": "SERVER", "links": list(links), "ticket.id": ticket, "ticket.state": state})]
+
+
+class TestR15CheckTicket:
+    def test_a_check_that_says_what_the_processing_says_passes(self):
+        assert backoffice(worker_trace(t0=1500), check(t0=3000, state="completed")) == []
+        assert backoffice(worker_trace(t0=1500), check(t0=1600, state="processing")) == []       # during the work (1500-1800)
+
+    def test_a_check_with_the_wrong_state_fails(self):
+        assert backoffice(worker_trace(t0=1500), check(t0=3000, state="queued")) == ["R15"]
+        assert backoffice(worker_trace(t0=1500), check(t0=1200, state="completed")) == ["R15"]    # the work has not started
+
+    def test_a_check_not_linked_to_the_queue_put_or_starting_before_it_fails(self):
+        assert backoffice(worker_trace(), check(links=())) == ["R15"]
+        assert backoffice(worker_trace(), check(t0=900, state="queued")) == ["R15"]               # the put ends at 970
+
+    def test_a_check_that_puts_a_message_on_a_queue_fails(self):
+        put = span(650, "publish orders", 3010, 3014, 601, tid=6, svc="ticket-status-service", kind="PRODUCER", **{"ticket.id": "TKT-1"})
+        assert backoffice(worker_trace(), check(), [put]) == ["R15"]

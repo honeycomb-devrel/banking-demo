@@ -866,10 +866,12 @@ class TestBackOffice:
         end = START + 6 * 60 * MIN
         with_bo = generate(START, end, 300, 4)
         without = generate(START, end, 300, 4, back_office=False)
-        assert [(c["id"], c["cust"]["id"], [t[2:6] for t in c["turns"]]) for c in with_bo] == [(c["id"], c["cust"]["id"], [t[2:6] for t in c["turns"]]) for c in without]
+        # the only thing the back office adds to a conversation is the last turn in which the customer asks about the ticket (issue #43)
+        before = lambda c: c["turns"][:-1] if c["turns"][-1][2] == "ticket status" else c["turns"]
+        assert [(c["id"], c["cust"]["id"], [t[2:6] for t in before(c)]) for c in with_bo] == [(c["id"], c["cust"]["id"], [t[2:6] for t in c["turns"]]) for c in without]
         assert [c["turns"][0][0] for c in with_bo] == [c["turns"][0][0] for c in without]
-        assert [c["turns"] for c in with_bo] == [c["turns"] for c in without]       # to the nanosecond: the back office draws only from its own random source
-        assert any(c["tickets"] for c in with_bo)
+        assert [before(c) for c in with_bo] == [c["turns"] for c in without]       # to the nanosecond: the back office draws only from its own random source
+        assert any(c["tickets"] for c in with_bo) and any(c["turns"][-1][2] == "ticket status" for c in with_bo)
 
     def test_the_wait_in_a_queue_comes_from_the_backlog(self, monkeypatch):
         lo = START + 60 * MIN       # 08:00 Eastern, when balance changes are most frequent
@@ -980,3 +982,118 @@ class TestBackOffice:
         assert {"payday-sweep-burst", "venue-slow-afternoon", "sweep-worker-stuck", "bank-outage-ach-returns", "settlement-fails-spike"} <= set(beats.STORIES)
         for name in ("payday-sweep-burst", "venue-slow-afternoon", "sweep-worker-stuck", "bank-outage-ach-returns", "settlement-fails-spike"):
             assert beats.play(name, START)            # each plays from any start like the older stories do
+
+
+@pytest.fixture(scope="module")
+def busy():
+    """A day with the failures that put tickets in many states: a venue and a bank that fail half of the time, and the workers of the orders and transfers queues stuck for 20 min."""
+    mp = pytest.MonkeyPatch()
+    mp.setattr(beats, "ACTIVE", [*beats.play("payday-sweep-burst", START + 2 * 60 * MIN),
+                                 beats.Beat("outage", START + 4 * 60 * MIN, START + 14 * 60 * MIN, bo_fail={"venue_timeout": .5, "bank_down": .5}),
+                                 beats.Beat("workers stuck", START + 5 * 60 * MIN, START + 5 * 60 * MIN + 20 * MIN, stuck=("orders", "transfers.outbound"))])
+    yield build(seed=31, hours=18, per_day=700)
+    mp.undo()
+
+
+class TestCheckTicket:
+    """Issue #43: the customer asks the Concierge where the ticket they were given stands; the TicketSpecialist's check_ticket tool reads what the back office did."""
+
+    def checks(self, sim):
+        """(tool span, spans of its trace) for every check_ticket call that returned a state."""
+        out = []
+        for ss in by_trace(sim.spans).values():
+            tool = next((s for s in ss if s["a"].get("gen_ai.tool.name") == "check_ticket" and "gen_ai.tool.call.result" in s["a"]), None)
+            if tool:
+                out.append((tool, ss))
+        return out
+
+    def test_a_customer_who_was_just_given_a_ticket_asks_the_ticket_specialist(self, bo_sim):
+        calls = self.checks(bo_sim)
+        assert len(calls) >= 4
+        for tool, ss in calls:
+            names = {s["name"] for s in ss}
+            assert {"execute_tool ask_ticket_specialist", "invoke_agent TicketSpecialist", "execute_tool check_ticket"} <= names
+            ask = next(s for s in ss if s["name"] == "execute_tool ask_ticket_specialist")
+            tid = tool["a"]["gen_ai.tool.call.arguments"]
+            assert json.loads(tid)["ticket_id"] in ask["a"]["gen_ai.tool.call.arguments"]       # the Concierge passed the ticket id on
+        # it is the last turn of a conversation that ends with the confirm that issued the ticket
+        for c in bo_sim.convs:
+            if c["turns"][-1][2] == "ticket status":
+                assert len(c["turns"]) >= 2 and c["turns"][-2][2] in ("confirm trade", "confirm transfer", "rebalance: confirm") and len(c["turns"]) <= 6
+                assert c["tickets"][-1]["id"] in c["turns"][-1][5] or c["tickets"][-1]["id"] in c["turns"][-1][6]
+            assert sum(t[2] == "ticket status" for t in c["turns"]) <= 1
+
+    def test_the_answer_is_what_the_back_office_did_at_the_moment_the_tool_reads(self, busy):
+        """The state in the tool result and in the status service's span is the state of the processing traces at the start of the read (validator R15), and the
+        words of the answer say it."""
+        assert validate(busy.spans, busy.logs, busy.lo, busy.hi) == []
+        attempts = defaultdict(list)
+        for s in busy.spans:
+            if s["kind"] == "CONSUMER" and "ticket.id" in s["a"] and "queue.outcome" in s["a"] and not s["a"].get("queue.duplicate"):
+                attempts[s["a"]["ticket.id"]].append((s["start"], s["end"], s["a"]["queue.outcome"]))
+        from concierge.processes import ticket_state
+        states, said = set(), {"queued": "queue", "processing": "processed", "retrying": "retried", "completed": "done", "failed": "rejected", "dead_lettered": "operations team"}
+        for tool, ss in self.checks(busy):
+            res = json.loads(tool["a"]["gen_ai.tool.call.result"])
+            read = next(s for s in ss if s["name"] == "GET /v1/tickets/{ticket_id}")
+            assert res["state"] == ticket_state(attempts[res["ticket_id"]], read["start"]) == read["a"]["ticket.state"]
+            answer = json.loads(next(s for s in ss if s["name"] == "invoke_agent Concierge")["a"]["gen_ai.output.messages"])[0]["parts"][0]["content"]
+            assert res["ticket_id"] in answer and said[res["state"]] in answer
+            if res["state"] == "queued":
+                assert res.get("queue_position", 0) >= 0 and "eta_seconds" in res
+            states.add(res["state"])
+        assert {"queued", "completed", "retrying"} <= states and len(states) >= 4          # the bursts show up in what customers are told
+
+    def test_the_tool_only_reads_it_is_linked_to_the_queue_put_and_starts_after_it(self, bo_sim):
+        by_id = {(s["tid"], s["sid"]): s for s in bo_sim.spans}
+        for tool, ss in self.checks(bo_sim):
+            read = next(s for s in ss if s["name"] == "GET /v1/tickets/{ticket_id}")
+            assert len(read["links"]) == 1
+            put = by_id[read["links"][0]]
+            assert put["kind"] == "PRODUCER" and put["a"]["ticket.id"] == read["a"]["ticket.id"] and put["end"] <= read["start"] and put["tid"] != read["tid"]
+            assert not [s for s in ss if s["kind"] == "PRODUCER"]                            # it puts nothing on a queue, and a new ticket is not issued
+            assert "Queued as ticket" not in tool["a"]["gen_ai.tool.call.result"] and "Your ticket is" not in tool["a"]["gen_ai.tool.call.result"]
+            assert read["pid"] is not None and read["svc"] == "ticket-status-service"
+
+    def test_a_waiting_ticket_reads_the_queue_lag_and_a_finished_one_reads_the_ledger(self, busy):
+        for tool, ss in self.checks(busy):
+            state = json.loads(tool["a"]["gen_ai.tool.call.result"])["state"]
+            names = {s["name"] for s in ss if s["svc"] in ("ticket-status-service", "ops-queue", "ledger-service")}
+            assert ("consumer_group.lag" in names) == (state in ("queued", "retrying", "processing"))
+            assert ("ledger.lookup" in names) == (state == "completed")
+
+    def test_the_ticket_specialist_is_an_ordinary_agent_run_with_an_answer(self, bo_sim):
+        for tool, ss in self.checks(bo_sim):
+            spec = next(s for s in ss if s["name"] == "invoke_agent TicketSpecialist")
+            assert spec["svc"] == "ticket-specialist" and spec["a"]["gen_ai.output.messages"] and spec["a"]["gen_ai.system_instructions"]
+            assert spec["a"]["gen_ai.conversation.id"] == tool["a"]["gen_ai.conversation.id"]
+            assert catalog.TOOLS["check_ticket"][0] == "ticket-status-service"
+
+    def test_a_check_that_times_out_is_recovered_like_any_other_tool_and_reads_no_state(self, monkeypatch):
+        monkeypatch.setattr(beats, "ACTIVE", [beats.Beat("t", START, START + 24 * 60 * MIN, tool_timeout={"check_ticket": 1.0})])
+        sim = build(seed=32, hours=24, per_day=700)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
+        timed = [s for s in sim.spans if s["a"].get("gen_ai.tool.name") == "check_ticket" and s["a"].get("error.type") == "ToolTimeoutError"]
+        assert timed and all("gen_ai.tool.call.result" not in s["a"] for s in timed)
+        for s in timed:
+            ss = [x for x in sim.spans if x["tid"] == s["tid"]]
+            assert next(x for x in ss if x["name"] == "invoke_agent Concierge")["a"]["gen_ai.output.messages"]       # the Concierge still answers (R9)
+            assert not any(x["name"] == "GET /v1/tickets/{ticket_id}" and "ticket.state" in x["a"] for x in ss)
+
+    def test_a_dense_hour_still_has_customers_who_ask(self):
+        """The same customers come back within minutes in a dense run, and a status turn needs room before the next conversation of its customer. Once a check
+        was turned down for 5 minutes of room that it does not need, so a showcase hour with 33 tickets had one (this is that hour, 2026-10-27T18:00Z)."""
+        from concierge.traffic import hour_weights, usable_end
+        lo = parse_utc("2026-10-27T18:00Z")
+        plays = beats.showcase(list(beats.STORIES), 391286977, lo, usable_end(lo + 60 * MIN))
+        beats.ACTIVE[:] = [b for n, at, k in plays for b in beats.play(n, at, k)]
+        convs = generate(lo, lo + 60 * MIN, 240 / max(hour_weights()), 323074599, 300, pool_seed=1, showcase=True)
+        tickets = sum(len(c["tickets"]) for c in convs)
+        asked = [c for c in convs if c["turns"][-1][2] == "ticket status"]
+        assert tickets >= 30 and len(asked) >= 4
+        by_cust = defaultdict(list)
+        for c in convs:
+            by_cust[c["cust"]["id"]].append((c["turns"][0][0], c["turns"][-1][1]))
+        for spans in by_cust.values():
+            spans.sort()
+            assert all(a_end <= b_start for (_, a_end), (b_start, _) in zip(spans, spans[1:]))    # the extra turn never overlaps the customer's next conversation

@@ -149,7 +149,7 @@ def main(argv=None):
         for e in errs[:20]:
             print("  ", e)
         raise SystemExit(1)
-    print("\nvalidation passed (rules R1-R14)")
+    print("\nvalidation passed (rules R1-R15)")
     if a.dry_run:
         return len(convs), len(spans), len(LOGS.get_finished_logs()), sum("runaway" in c for c in convs)
     n_logs = len(LOGS.get_finished_logs())

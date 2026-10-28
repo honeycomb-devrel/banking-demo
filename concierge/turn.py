@@ -1,12 +1,12 @@
 """One user message as one trace: the Android client, the API, the Concierge, a specialist, a tool backend."""
 from opentelemetry._logs import SeverityNumber
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import Link, Status, StatusCode
 
 from common.timeutil import fmt_utc
 from . import beats
 from .catalog import QUEUE_TOOLS, ABANDON_MS, AGENT_BUG_ANSWER, AGENT_BUG_OUTCOME, AGENT_BUG_SPEC_ANSWER, AGENT_BUGS, AGENTS, CONTEXT_LIMIT_TOKENS, DB_OUTLIVE_S, MAX_ATTR_CHARS, MAX_RECORDED_CHARS, MODEL, OVERFLOW_ERROR, PROVIDER, RUNAWAY_BATCH, RUNAWAY_OUTCOME, SYSTEM, TOOL_LIMIT_MS, TOOLS
 from .runtime import BO, CLIENT, INTERNAL, PRODUCER, SERVER, R, end, jd, leaf, ln, log, ms, msg_id, start, tok, toolu, tracer
-from .script import asset_valuation
+from .script import asset_valuation, resolve_status
 
 
 RECOVERY = ["I'm sorry, {first}. Valuing all {n} of your holdings in one go was more than my portfolio specialist could handle, so it stopped "
@@ -276,6 +276,33 @@ class Turn:
             self.info["tool_calls"] += len(batch)
             msgs += [call] + [msg_resp(i, b[2]) for i, b in zip(ids, batch)]
 
+    def read_ticket(self, srv, svc, p, a, b, db_attrs, op, table):
+        """The work of the check_ticket backend between a and b: read the ticket, and look at what its state needs: the queue lag and the worker heartbeat of a
+        waiting or running ticket, the ledger record of a completed one. The state is what the back office says at the moment the read starts (srv.start_time)."""
+        state, info = resolve_status(p, srv.start_time)
+        q = info.get("queue", {})
+        srv.set_attributes({"ticket.state": state, "queue.attempt": info["attempt"], **q})
+        parts = [("db", 3)] + ([("lag", 2), ("heartbeat", 1)] if state in ("queued", "retrying", "processing") else [("ledger", 2)] if state == "completed" else [])
+        unit, c = (b - a) / sum(w for _, w in parts), a
+        for name, w in parts:
+            e = b if name == parts[-1][0] else int(c + unit * w)
+            k = (e - c) // 8
+            if name == "db":
+                leaf(tracer(svc), f"{op} {table}", CLIENT, srv, c, e, {**db_attrs, "ticket.state": state})
+            elif name == "lag":
+                lag = start(tracer(svc), "GET /v1/consumer-groups/{group}/lag", CLIENT, srv, c, {"http.request.method": "GET", "server.address": "ops-queue"})
+                leaf(tracer("ops-queue"), "consumer_group.lag", SERVER, lag, c + k, e - k, {"messaging.destination.name": p["status"]["ticket"]["queue"], **q})
+                end(lag, e)
+            elif name == "heartbeat":
+                leaf(tracer(svc), "SELECT worker_heartbeats", CLIENT, srv, c, e, {"db.system.name": "postgresql", "db.operation.name": "SELECT", "db.collection.name": "worker_heartbeats"})
+            else:
+                lc = start(tracer(svc), "GET /v1/ledger/records", CLIENT, srv, c, {"http.request.method": "GET", "server.address": "ledger-service"})
+                ls = start(tracer("ledger-service"), "ledger.lookup", SERVER, lc, c + k, {"http.request.method": "GET"})
+                leaf(tracer("ledger-service"), "SELECT ledger_entries", CLIENT, ls, c + 2 * k, e - 2 * k, {"db.system.name": "postgresql", "db.operation.name": "SELECT", "db.collection.name": "ledger_entries"})
+                end(ls, e - k)
+                end(lc, e)
+            c = e
+
     def tool(self, sname, aname, spec, s, call_id, timeout, p=None):
         """execute_tool in the specialist -> CLIENT call -> tool backend SERVER span -> DB span. Returns (end, error).
         p: the call to make (tool, args, result, srv); default is the tool of the turn's plan."""
@@ -294,8 +321,10 @@ class Turn:
             **self.base, "gen_ai.operation.name": "execute_tool", "gen_ai.agent.name": aname, "gen_ai.tool.name": p["tool"],
             "gen_ai.tool.call.id": call_id, "gen_ai.tool.call.arguments": jd(p["args"])})
         http = start(tracer(sname), method, CLIENT, tool_sp, s + o(.5), {"http.request.method": method, "http.route": route_, "server.address": svc})
+        status = p.get("status")   # check_ticket (issue #43): it reads a ticket, linked to the queue put that made it, and puts nothing on a queue
         srv = start(tracer(svc), f"{method} {route_}", SERVER, http, s + o(1), {"http.request.method": method, "http.route": route_,
-                                                                                "app.customer.id": self.conv["cust"]["id"], **p["srv"]})
+                                                                                "app.customer.id": self.conv["cust"]["id"], **p["srv"]},
+                    [Link(status["ticket"]["producer"])] if status else None)
         srv_e = e - (o(1) if timeout else o(1.5))
         queue, ticket = QUEUE_TOOLS.get(p["tool"]), p.get("ticket")   # a confirm tool that worked hands its work to a queue (issue #35); no draw from R
         pd = min(ms(4), d // 10) if ticket else 0   # the time of the queue put, at the end of the handler
@@ -312,7 +341,10 @@ class Turn:
             tool_sp.set_attribute("gen_ai.tool.call.arguments", jd(p["args"]))
             end(tool_sp, e, msg, "ToolTimeoutError")
             return e, (msg, "ToolTimeoutError")
-        leaf(tracer(svc), f"{op} {table}", CLIENT, srv, srv.start_time + o(.5), db_e, db_attrs)
+        if status:
+            self.read_ticket(srv, svc, p, srv.start_time + o(.5), db_e, db_attrs, op, table)
+        else:
+            leaf(tracer(svc), f"{op} {table}", CLIENT, srv, srv.start_time + o(.5), db_e, db_attrs)
         if ticket:
             pub = start(tracer(svc, bo=True), f"publish {queue}", PRODUCER, srv, db_e, {
                 "messaging.system": "kafka", "messaging.destination.name": queue, "messaging.operation.type": "publish",
