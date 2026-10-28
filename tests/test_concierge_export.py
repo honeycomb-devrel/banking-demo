@@ -112,7 +112,10 @@ def test_the_same_seed_gives_byte_identical_files_and_another_seed_does_not(tmp_
 def test_lines_are_in_time_order_hold_a_trace_whole_and_stay_under_the_size_limit(tmp_path, monkeypatch):
     d = run_export(tmp_path)
     for name in ("traces.jsonl", "logs.jsonl"):
-        firsts = [min(int(x) for x in TIME.findall(l) if int(x) > 0) for l in lines(d, name)]
+        ls = lines(d, name)
+        # a line that carries on a trace cut over several lines keeps its place next to the first piece, so it may start later than the lines after it
+        firsts = [min(int(x) for x in TIME.findall(l) if int(x) > 0) for i, l in enumerate(ls)
+                  if not (name == "traces.jsonl" and i and {sp["traceId"] for sp in spans_of(l)} & {sp["traceId"] for sp in spans_of(ls[i - 1])})]
         assert firsts == sorted(firsts)                                                   # the replayer sends a line at its earliest event
     def placed(file):
         at = {}
@@ -182,10 +185,10 @@ def test_the_story_marker_names_the_story_in_force_and_is_off_by_default(tmp_pat
     assert '"app.story"' in (marked_dir / "logs.jsonl").read_text() and '"app.story"' not in (plain / "logs.jsonl").read_text()
 
 
-def test_a_showcase_of_a_day_keeps_the_daytime_shape_real_lengths_the_most_customers_and_is_a_day_long_pass(tmp_path):
+def test_a_showcase_of_a_day_keeps_the_daytime_shape_real_lengths_the_customers_that_follow_the_volume_and_is_a_day_long_pass(tmp_path):
     d = run_export(tmp_path, rate="8", hours="24")
     (line,) = runs_log().splitlines()
-    assert "customers=480 " in line and "daytime=True " in line and "real_up_to_h=7 " in line and "window=2026-10-13T04:00:00Z..2026-10-14T04:2" in line
+    assert "customers=300 " in line and "daytime=True " in line and "real_up_to_h=7 " in line and "window=2026-10-13T04:00:00Z..2026-10-14T04:2" in line
     # the replayer plays passes one capture span (first to last event) apart. Conversations start through the whole 24 h (the window is longer by the time they
     # need to finish), so the span is 24 h less the gaps at both ends: seconds at the real volume, some minutes at this sparse rate
     s = shape(d)

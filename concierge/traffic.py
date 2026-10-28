@@ -1,5 +1,5 @@
 """When conversations start (weekday/weekend level, Eastern daytime shape, noise) and the generation entry point."""
-import datetime as dt, math
+import collections, datetime as dt, math
 from zoneinfo import ZoneInfo
 
 from common.timeutil import MIN
@@ -55,9 +55,20 @@ def runaway_picks(times, start, endt, at_least_one=False):
     return picks
 
 
-def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False, back_office=True, daytime=False):
+ET = ZoneInfo("America/New_York")
+MAX_PER_CUSTOMER = 25  # default ceiling: conversations one customer starts in a day (Eastern); nobody has more
+
+
+class TooFewCustomers(ValueError): pass
+
+
+def local_day(t): return dt.datetime.fromtimestamp(t / 1e9, ET).date()
+
+
+def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False, back_office=True, daytime=False, max_per_customer=MAX_PER_CUSTOMER):
     """pool_seed picks the customers (default: seed), so runs for different days can share the same people.
     showcase: a short window of even, dense traffic (1 min slots, no daytime shape), see beats.showcase. daytime: keep the daytime shape in a showcase (for a window of a day).
+    max_per_customer: a customer who has started this many conversations on a day is left out of the draw for the rest of the day, like one who is busy.
     back_office: also build the traces behind the confirm tools and around the card account (backoffice.py). They draw from BO, never from R."""
     R.seed(seed if pool_seed is None else pool_seed)
     BO.seed(f"backoffice:{seed}")
@@ -72,14 +83,22 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None,
     convs = []
     while True:
         picks = runaway_picks(times, start, endt, at_least_one=showcase)
+        per_local_day = collections.Counter(map(local_day, times))
+        for day, n in per_local_day.items():
+            if n > ncust * max_per_customer:
+                raise TooFewCustomers(f"{n} conversations on {day} do not fit {ncust} customers at {max_per_customer} a day at most. Use at least {-(-n // max_per_customer)} "
+                                 f"customers (--customers), a higher --max-per-customer, or a lower --per-day.")
         busy = {}  # customer id -> end of the customer's latest conversation; nobody starts a conversation while another one of theirs is running
+        started = collections.Counter()  # (day, customer id) -> conversations started
         for i, ts in enumerate(times):
-            free = [x for x in customers if busy.get(x["id"], 0) <= ts]
+            day = local_day(ts)
+            free = [x for x in customers if busy.get(x["id"], 0) <= ts and started[day, x["id"]] < max_per_customer]
             if not free:
                 continue
             c = R.choices(free, [x["habit"] for x in free])[0]
             convs.append(build_conv(c, ts, i in picks))
             busy[c["id"]] = convs[-1]["turns"][-1][1]
+            started[day, c["id"]] += 1
         if sum(len(v["turns"]) for v in convs) >= min_turns:
             if back_office:
                 backoffice.run(customers, convs, start, endt, per_day)

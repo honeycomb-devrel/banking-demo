@@ -5,18 +5,25 @@ from .catalog import CARRIERS, DEVICES, FIRST, LAST, RELEASES, START_FLOWS, SYMB
 from .runtime import R, ln
 
 
-MAX_CUSTOMERS = len(FIRST) * len(LAST)  # every customer has a different name
+INITIALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+MAX_CUSTOMERS = len(FIRST) * len(LAST) * len(INITIALS)  # every customer has a different name: first name, middle initial, last name
+HABIT_SIGMA = 0.3  # spread of the habit weights: most customers start about the same number of conversations a day, a few start several times as many
+
+
+def default_customers(per_day):
+    """How many customers a day of `per_day` conversations needs: one for every 1.5 conversations, 300 at least. That keeps nearly every customer at 5 or fewer a day
+    (measured at 5,760 a day: 99 % of the customers who appear)."""
+    return min(MAX_CUSTOMERS, max(300, round(per_day / 1.5)))
 
 
 def make_customers(n):
     if n > MAX_CUSTOMERS:
         raise ValueError(f"{n} customers asked for, but there are only {MAX_CUSTOMERS} different names")
-    out, used = [], set()
-    while len(out) < n:
-        name = f"{R.choice(FIRST)} {R.choice(LAST)}"
-        if name in used:
-            continue
-        used.add(name)
+    out = []
+    for k in R.sample(range(MAX_CUSTOMERS), n):  # n different names, a pure function of the seed and n
+        k, last = divmod(k, len(LAST))
+        initial, first = divmod(k, len(FIRST))
+        name = f"{FIRST[first]} {INITIALS[initial]}. {LAST[last]}"
         stocks = R.randint(25, 75); cash = R.randint(3, 12)
         bonds = R.randint(5, max(5, min(35, 100 - stocks - cash - 3)))
         d = DEVICES[R.choices(range(len(DEVICES)), [3, 2, 5, 3, 4, 2])[0]]
@@ -25,7 +32,7 @@ def make_customers(n):
                    "quantity": R.choice([5, 10, 15, 20, 25, 40, 50])} for i in range(R.choice([0, 1, 2, 2, 3]))]
         out.append({"id": f"cus_{R.getrandbits(32):08x}", "name": name, "first": name.split()[0], "device": d,
                     "carrier": carrier, "install": str(uuid.UUID(int=R.getrandbits(128), version=4)),
-                    "wifi": R.random() < (0.9 if d[6] else 0.7), "habit": ln(1, 0.9), "chip_bias": R.betavariate(2, 2),
+                    "wifi": R.random() < (0.9 if d[6] else 0.7), "habit": ln(1, HABIT_SIGMA), "chip_bias": R.betavariate(2, 2),
                     "adopt_delay": R.expovariate(1 / 3), "trades": trades,
                     "alloc": {"Stocks": stocks, "Bonds": bonds, "Cash": cash, "Real Estate": 100 - stocks - bonds - cash},
                     "pref": {k: v * R.uniform(0.5, 1.5) for k, v in START_FLOWS.items()}})

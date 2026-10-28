@@ -140,7 +140,7 @@ refuses to add back-office traces to them. Either send new days only, or `env-re
 - `shapes.yaml` computed fields match the files and the prose is generated; takeout's `packer check` says `ready to upload`;
 - `beats.showcase(real_up_to_h=7)` keeps the short stories at real length; `--daytime` keeps the traffic shape; `--story-marker` adds `app.story`.
 
-Done when: `python3 -m pytest` is green and a 24 h export passes `packer check`. Status: done; blocked-by #41 only for the customer spread (the 24 h defaults use 480 customers as a stop-gap).
+Done when: `python3 -m pytest` is green and a 24 h export passes `packer check`. Status: done (the customer spread is in place since #41).
 
 ## O14. Financial Agents suite (issues #37, #38, #39)
 
