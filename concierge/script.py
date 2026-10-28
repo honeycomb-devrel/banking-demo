@@ -38,6 +38,45 @@ def asset_valuation(account, h, day, depth):
                "lots": lots, "analyst_note": r.choice(ANALYST), "recent_closes": closes})
 
 
+STATUS_WORDS = {"trade": "trade change", "transfer": "transfer", "rebalance": "rebalance"}
+STATUS_ASKS = {"trade": ["Did my trade go through?", "Where is my trade order?", "What's the status of my trade change?"],
+               "transfer": ["Where is my transfer?", "Has my transfer gone through yet?", "Any news on the money I sent?"],
+               "rebalance": ["Did my rebalance finish?", "What's happening with my rebalance?", "Where is my rebalance?"]}
+
+
+def in_about(s):
+    return "a few seconds" if s < 5 else f"about {round(s)} seconds" if s < 90 else f"about {round(s / 60)} minutes"
+
+
+def resolve_status(p, t_read):
+    """The answer of check_ticket (issue #43): what the back office says about the ticket at the moment the tool reads the ticket store (`t_read`). The tool
+    calls this when it runs; it fills the tool result and both answers of the plan. Returns (state, info) as backoffice.state_at_fn does. Draws nothing."""
+    st = p["status"]
+    tk = st["ticket"]
+    state, info = st["at"](t_read)
+    q, n, what = info.get("queue", {}), info["attempt"], STATUS_WORDS[tk["kind"]]
+    res = {"ticket_id": tk["id"], "state": state, "attempt": n}
+    if "queue.position" in q:
+        res["queue_position"] = q["queue.position"]
+    if "queue.eta_s" in q:
+        res["eta_seconds"] = q["queue.eta_s"]
+    eta = in_about(q.get("queue.eta_s", 0))
+    ahead = q.get("queue.position")
+    spec, final = {
+        "queued": (f"Ticket {tk['id']} ({what}) is queued" + (f", with {ahead} request{'s' if ahead != 1 else ''} ahead of it" if ahead else ", next in line") + f", {eta}.",
+                   f"Your {what} ({tk['id']}) is waiting in the queue" + (f", with {ahead} ahead of it" if ahead else ", and is next in line") + f". I'd expect it in {eta}."),
+        "processing": (f"Ticket {tk['id']} ({what}) is being processed now (attempt {n}).", f"Your {what} ({tk['id']}) is being processed right now. It should be done in a moment."),
+        "retrying": (f"Ticket {tk['id']} ({what}) hit a problem and will be retried (attempt {n}) in {eta}.",
+                     f"Your {what} ({tk['id']}) ran into a problem on the first try and is being retried (attempt {n}), {eta} from now. Nothing was lost."),
+        "completed": (f"Ticket {tk['id']} ({what}) is completed.", f"Good news: your {what} ({tk['id']}) is done."),
+        "failed": (f"Ticket {tk['id']} ({what}) was rejected; nothing changed on the account.", f"Your {what} ({tk['id']}) was rejected, so nothing changed on your account. I can help you try again."),
+        "dead_lettered": (f"Ticket {tk['id']} ({what}) failed after several attempts and waits for an operator.",
+                          f"Your {what} ({tk['id']}) failed after several attempts and is waiting for our operations team to retry it. Nothing was lost."),
+    }[state]
+    p["result"], p["spec_answer"], p["final_answer"] = jd(res), spec, p["name"] + final
+    return state, info
+
+
 def plan_for(step, c, conv, day):
     chip = R.random() < c["chip_bias"]
     a = alloc(c, day)
@@ -49,6 +88,12 @@ def plan_for(step, c, conv, day):
                  spec_answer=spec, final_answer=name + final, what=what, srv=srv or {})
         return p
 
+    if step == "check_ticket":   # the answer is filled in by resolve_status when the tool reads the ticket
+        tk = conv["status"]["ticket"]
+        p.update(name=name, status=conv["status"])
+        user = R.choice(STATUS_ASKS[tk["kind"]]) if R.random() < .7 else f"Check ticket {tk['id']}"
+        return route("ticket", user, R.choice([f"Check the status of ticket {tk['id']}.", f"What is the state of ticket {tk['id']}?", f"The customer asks about ticket {tk['id']}. Where does it stand?"]),
+                     "check_ticket", {"ticket_id": tk["id"]}, what="check your ticket", srv={"ticket.id": tk["id"]})
     if step == "portfolio":
         top = max(a, key=a.get)
         return route("portfolio", "Show my portfolio" if chip else R.choice(

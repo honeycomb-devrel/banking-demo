@@ -1,4 +1,4 @@
-"""Offline checks on generated spans and log records (rules R1-R14, OBJECTIVES.md O3). Run before anything is sent. R10-R14 are the back office (issue #35)."""
+"""Offline checks on generated spans and log records (rules R1-R15, OBJECTIVES.md O3). Run before anything is sent. R10-R15 are the back office (issues #35 and #43)."""
 import json
 from collections import defaultdict
 from opentelemetry.trace import StatusCode
@@ -120,12 +120,14 @@ def validate(spans, logs, lo, hi):
 
 
 def back_office(spans, by_trace, roots):
-    """R10-R14: the processes behind the confirm tools are traces of their own that only link back to the queue put that caused them.
+    """R10-R15: the processes behind the confirm tools are traces of their own that only link back to the queue put that caused them.
     R10 a back-office trace never shares a trace id with an agentic trace and has no gen_ai.* attribute. R11 a consumer starts after the producer span it
     links to ends, and queue.wait_ms is that gap. R12 attempt n+1 starts after attempt n ends. R13 a ticket has at most one first-attempt processing trace.
-    R14 a status request starts after the queue put, reports the state the processing traces say at that time, and the place in the queue never rises."""
+    R14 a status request starts after the queue put, reports the state the processing traces say at that time, and the place in the queue never rises.
+    R15 (issue #43) the same for the agent: a check_ticket call is linked to the queue put, starts after it, and its state is what the processing traces say at the
+    moment its backend reads the ticket; it puts nothing on a queue."""
     errs, by_id = [], {(s["tid"], s["sid"]): s for s in spans}
-    first, attempts, polls = defaultdict(list), defaultdict(list), defaultdict(list)
+    first, attempts, polls, checks = defaultdict(list), defaultdict(list), defaultdict(list), []
     for tid, ss in by_trace.items():
         bo = [s for s in ss if "bo.process" in s["a"]]
         if bo and (any(k.startswith("gen_ai.") for s in ss for k in s["a"]) or any(s["name"].startswith("invoke_agent") for s in ss)):
@@ -152,6 +154,8 @@ def back_office(spans, by_trace, roots):
                         first[a["ticket.id"]].append(s)
             if s["pid"] is None and s["a"].get("bo.process") == "ticket_status":
                 polls[s["a"]["ticket.id"]].append(s)
+            if s["name"] == "GET /v1/tickets/{ticket_id}" and s["kind"] == "SERVER" and "ticket.state" in s["a"]:
+                checks.append(s)
     for tid, ss in first.items():
         if len(ss) > 1:
             errs.append(f"R13 ticket {tid} has {len(ss)} first-attempt processing traces")
@@ -171,6 +175,15 @@ def back_office(spans, by_trace, roots):
                 if last is not None and pos > last:
                     errs.append(f"R14 queue position of {tid} rises from {last} to {pos}")
                 last = pos
+    for c in checks:                                    # R15
+        prod = by_id.get(c["links"][0]) if c.get("links") else None
+        tid = c["a"]["ticket.id"]
+        if prod is None or c["start"] < prod["end"]:
+            errs.append(f"R15 check_ticket of {tid} is not linked to a queue put that ended before it")
+        elif c["a"]["ticket.state"] != ticket_state(attempts.get(tid, []), c["start"]):
+            errs.append(f"R15 check_ticket of {tid} says {c['a']['ticket.state']}, the processing says {ticket_state(attempts.get(tid, []), c['start'])}")
+        if any(s["kind"] == "PRODUCER" and s["a"].get("ticket.id") == tid for s in by_trace[c["tid"]] if s["sid"] != (prod or {}).get("sid")):
+            errs.append(f"R15 check_ticket of {tid} put a message on a queue")
     return errs
 
 

@@ -61,7 +61,8 @@ QUEUE_TOOLS = {"apply_trade_change": "orders", "apply_transfer": "transfers.outb
 AGENTS = {"portfolio": ("PortfolioSpecialist", "portfolio-specialist", "ask_portfolio_specialist"),
           "trades": ("TradesSpecialist", "trades-specialist", "ask_trades_specialist"),
           "transfers": ("TransfersSpecialist", "transfers-specialist", "ask_transfers_specialist"),
-          "rebalance": ("RebalanceSpecialist", "rebalance-specialist", "ask_rebalance_specialist")}
+          "rebalance": ("RebalanceSpecialist", "rebalance-specialist", "ask_rebalance_specialist"),
+          "ticket": ("TicketSpecialist", "ticket-specialist", "ask_ticket_specialist")}
 # tool -> backend service, method, route, db operation, table, statement, median ms
 TOOLS = {
     "get_portfolio_breakdown": ("portfolio-service", "GET", "/v1/portfolio/breakdown", "SELECT", "holdings",
@@ -84,16 +85,22 @@ TOOLS = {
                          "SELECT balance FROM account WHERE id = $1", 8),
     "apply_transfer": ("transfers-service", "POST", "/v1/transfers", "UPDATE", "account",
                        "UPDATE account SET balance = balance + $1 WHERE id = $2", 60),
+    # reads a ticket the confirm tools handed out (issue #43); it never puts anything on a queue
+    "check_ticket": ("ticket-status-service", "GET", "/v1/tickets/{ticket_id}", "SELECT", "tickets",
+                     "SELECT state, attempt, updated_at FROM tickets WHERE id = $1", 12),
 }
 SYSTEM = {"PortfolioSpecialist": "You retrieve and summarize a verified customer's holdings and valuations using the provided tools only. Never estimate or "
                                  "invent a value you have not retrieved. list_assets returns the asset ids of an account; get_asset_valuation values one asset at a time.",
           "TradesSpecialist": "You list, propose changes to and apply changes to a customer's pending trades using the provided tools only. Never apply a change the customer has not confirmed.",
           "TransfersSpecialist": "You prepare and submit deposits and withdrawals using the provided tools only. Propose first, and submit only after the customer confirms the amount.",
+          "TicketSpecialist": "You tell a customer where a ticket stands, using the check_ticket tool only. A ticket is the receipt for a trade, a transfer or a rebalance that was handed to the back office. "
+                              "Report exactly the state the tool returns (queued, processing, retrying, completed, failed or dead_lettered), with the place in the queue and the reason when it gives them. Never guess.",
           "RebalanceSpecialist": "You guide a customer through a rebalance: ask for risk level, time horizon and any asset class to leave alone, then propose and apply a plan with the provided tools.",
           "Concierge": "You are the Concierge for Fakeco Securities, a pretend broker used for a demo. Be warm, brief, and clear. "
                        "All data is fake. For portfolio questions, ask the portfolio specialist. For pending trades, ask the trades "
                        "specialist. For adding or withdrawing cash, ask the transfers specialist. To rebalance the portfolio, hand off "
-                       "to the rebalance specialist, and send it every chip answer and the confirmation too."}
+                       "to the rebalance specialist, and send it every chip answer and the confirmation too. When a customer asks where a ticket, "
+                       "a trade, a transfer or a rebalance stands, ask the ticket specialist, and give it the ticket id from the conversation."}
 
 
 START_FLOWS = {"portfolio": .28, "trades": .18, "transfer": .14, "transfer_direct": .08, "rebalance": .10, "general": .22}
@@ -108,7 +115,7 @@ STEP_INTENT = {"portfolio": "portfolio", "trades_list": "pending trades", "trade
                "trades_confirm": "confirm trade", "transfer_form": "transfer form", "transfer_amount": "transfer amount",
                "transfer_confirm": "confirm transfer", "rb_start": "rebalance", "rb_risk": "rebalance: risk",
                "rb_horizon": "rebalance: horizon", "rb_leave": "rebalance: leave", "rb_confirm": "rebalance: confirm",
-               "general": "free question", "valuation": "asset valuations"}
+               "general": "free question", "valuation": "asset valuations", "check_ticket": "ticket status"}
 OUTCOMES = [("ok", .86), ("slow_but_ok", .06), ("provider_429_retry", .03), ("tool_timeout_recovered", .04), ("abandoned", .01)]
 GENERAL_Q = [("What is my dividend income this year?", "I can't see dividend history in this chat yet. Your brokerage statement lists dividends by month, and I can show your holdings if that helps."),
              ("How do index funds work?", "An index fund holds the same stocks as a market index, so you own a small slice of the whole market at a low fee. It rarely beats the market, but it rarely lags by much either."),

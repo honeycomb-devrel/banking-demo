@@ -25,6 +25,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 from . import beats, processes as P
+from .conversation import add_status_turn
 from .customers import account_id, card_account, holdings, price_of
 from .runtime import BO, SINK, SPANS, BoIds, _res, ms
 
@@ -301,7 +302,9 @@ def poll_tracer(conv):
 
 def state_at_fn(sim, rec):
     """What the status service reads about a ticket at time t, from the processing traces that were built: the state, and for a waiting ticket the
-    place in the queue (the messages ahead of it on its worker) and a guess of the time to go."""
+    place in the queue (the messages ahead of it on its worker) and a guess of the time to go. The app's status requests and the agent's check_ticket
+    tool both read it."""
+    rec.msgs = [m for w in sim.log.values() for m in w if m.tk is rec.tk]
     msgs = [m for m in rec.msgs if not m.dup and m.start is not None]
 
     def at(t):
@@ -320,11 +323,36 @@ def state_at_fn(sim, rec):
     return at
 
 
+ASK_AFTER_CONFIRM, ASK_WHEN_WAITING = .35, .8   # chance that a customer asks the Concierge about the ticket they were just given (more when it is still not done)
+
+
+def status_turns(sim, convs):
+    """A customer who was just given a ticket sometimes asks the Concierge where it stands (issue #43): one more turn at the end of that conversation, made by
+    the check_ticket tool, which reads the state the back office had at that moment. Built after the queues have been worked, so the answer is true."""
+    from .traffic import usable_end
+    by_cust = defaultdict(list)
+    for conv in convs:
+        by_cust[conv["cust"]["id"]].append(conv)
+    n = 0
+    for conv in convs:
+        if not conv["tickets"]:
+            continue
+        rec = sim.tickets.get(conv["tickets"][-1]["id"])
+        mine = sorted(by_cust[conv["cust"]["id"]], key=lambda x: x["turns"][0][0])
+        later = [x["turns"][0][0] for x in mine if x["turns"][0][0] > conv["turns"][0][0]]
+        t_max = min([usable_end(sim.hi)] + [t - 5 * MIN for t in later])      # a turn lasts up to 4 minutes (a hang-up): it ends before the customer's next conversation
+        at = state_at_fn(sim, rec)
+        look = conv["turns"][-1][1] + ms(30_000)
+        p = ASK_WHEN_WAITING if at(look)[0] not in FINAL else ASK_AFTER_CONFIRM
+        if BO.random() < p and add_status_turn(conv, at, t_max):
+            n += 1
+    sim.counts["tickets the customer asked the Concierge about"] = n
+
+
 def status_requests(sim):
     for rec in sim.tickets.values():
         tk = rec.tk
         conv = tk["conv"]
-        rec.msgs = [m for w in sim.log.values() for m in w if m.tk is tk]
         at = state_at_fn(sim, rec)
         t = tk["answer_at"] + ms(BO.uniform(1000, 3000))
         for i in range(len(GAPS) + 2):
@@ -351,6 +379,7 @@ def run(customers, convs, start, endt, per_day):
     from_conversations(sim, convs)
     ambient(sim, customers)
     sim.run()
+    status_turns(sim, convs)
     status_requests(sim)
     LAST = sim
     return sim
