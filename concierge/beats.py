@@ -134,18 +134,19 @@ def begins(name, seed, lo, hi):
 
 SHOWCASE_FILL = .75      # share of a showcase window that the stories fill; the rest is random gaps between them
 SHOWCASE_FLOOR = 2 * MIN  # no story is squeezed below this, so the short ones stay visible in a short window
+SHOWCASE_CAP_H = 8        # a story longer than this (the 72 h, 48 h and 35 h ones) takes the room of 8 h when the window is shared out, so the short stories get more of it
 
 
 def showcase(names, seed, lo, hi):
     """Every story in `names` once, one after another over the window from lo to hi, for a short run that shows them all. The window sets the
-    scale: one factor k (at most 1: a long window gives room, it does not stretch a story) shrinks every story (all offsets, so a two-phase story keeps its proportions and a 72 h story stays 29 times as long as
-    a 2.5 h one), chosen so the stories fill SHOWCASE_FILL of the window. A story is never shorter than SHOWCASE_FLOOR; if that is needed, the
+    scale: one factor k (at most 1: a long window gives room, it does not stretch a story) shrinks every story (all offsets, so a two-phase story keeps its proportions), chosen so the stories fill
+    SHOWCASE_FILL of the window. A story longer than SHOWCASE_CAP_H counts as SHOWCASE_CAP_H hours there, so a 72 h story is only 16 times as long as a 30 min one, not 144 times. A story is never shorter than SHOWCASE_FLOOR; if that is needed, the
     others give up the time. A day of window shows far more of each arc than an hour does. The order is shuffled by the seed and the rest of
     the window is split into random gaps. Returns (name, begin, stretch) in time order; play(name, begin, stretch) gives the beats."""
     rng = random.Random(f"{seed}:showcase")
     order = list(names)
     rng.shuffle(order)
-    real = {n: length(n) * HOUR for n in order}
+    real = {n: min(length(n), SHOWCASE_CAP_H) * HOUR for n in order}   # what a story takes of the window before it is shrunk
     budget, floored = SHOWCASE_FILL * (hi - lo), set()
     while True:
         k = min(1.0, (budget - len(floored) * SHOWCASE_FLOOR) / sum(real[n] for n in order if n not in floored))   # never longer than the real story
@@ -160,7 +161,7 @@ def showcase(names, seed, lo, hi):
     out, t = [], lo
     for n, g in zip(order, gaps):
         t += int(g)
-        out.append((n, t, dur[n] / real[n]))
+        out.append((n, t, dur[n] / (length(n) * HOUR)))    # the stretch is against the story's true length: its offsets are squeezed more when it was capped
         t += int(dur[n])
     return out
 

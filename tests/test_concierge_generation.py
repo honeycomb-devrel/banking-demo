@@ -383,10 +383,17 @@ class TestShowcase:
 
     def test_a_longer_window_gives_every_story_a_longer_arc_up_to_its_real_length(self):
         def scale(hours): return {n: beats.length(n) * k for n, _, k in self.plan(hours)}
+        capped = lambda n: min(beats.length(n), beats.SHOWCASE_CAP_H)
         short, day, week, huge = scale(1), scale(24), scale(168), scale(1000)
         assert all(short[n] < day[n] < week[n] for n in short if short[n] > 2 / 60 + 1e-9)    # an arc grows with the window
-        assert all(abs(huge[n] - beats.length(n)) < 1e-6 for n in huge)                     # at most the real length: 1000 h do not stretch a story
-        assert all(abs(day[n] / day["market-sell-off"] - beats.length(n) / 3) < 1e-6 for n in day if day[n] > 2 / 60 + 1e-9 and day["market-sell-off"] > 2 / 60)   # one factor, same ratios
+        assert all(abs(huge[n] - capped(n)) < 1e-6 for n in huge)                           # at most the real length, and a long story at most the cap: 1000 h do not stretch a story
+        assert all(abs(day[n] / day["market-sell-off"] - capped(n) / 3) < 1e-6 for n in day if day[n] > 2 / 60 + 1e-9 and day["market-sell-off"] > 2 / 60)   # one factor, same ratios of the capped lengths
+
+    def test_a_long_story_takes_the_room_of_the_cap_so_the_short_ones_get_more(self):
+        six = {n: beats.length(n) * k * 60 for n, _, k in self.plan(6)}              # minutes
+        assert six["app-hangs-on-send"] == pytest.approx(six["prompt-change-lowers-quality"]) == pytest.approx(six["portfolio-specialist-totals-bug"])   # three capped stories
+        assert six["app-hangs-on-send"] / six["payday-sweep-burst"] == pytest.approx(beats.SHOWCASE_CAP_H / .5)
+        assert six["payday-sweep-burst"] > 2.2                                      # a 30 min story in 6 h is above the 2 minute floor (uncapped, it would be squeezed down to the floor)
 
     def test_no_story_is_shorter_than_the_floor_and_the_two_phases_keep_their_proportions(self):
         for n, t, k in self.plan(1):
