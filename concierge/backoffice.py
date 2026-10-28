@@ -27,7 +27,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from . import beats, processes as P
 from .conversation import add_status_turn
 from .customers import account_id, card_account, holdings, price_of
-from .runtime import BO, SINK, SPANS, BoIds, _res, ms
+from .runtime import BO, SINK, SPANS, BoIds, _res, ms, with_marker
 
 ET = ZoneInfo("America/New_York")
 # queue -> consumer service, workers, pick-up latency of an idle consumer (ms), back-off before attempt 2 and 3 (s)
@@ -294,7 +294,7 @@ def ambient(sim, customers):
 def poll_tracer(conv):
     """The conversation's Android client, for traces whose ids come from BO (the conversation's own tracer draws them from R)."""
     if "bo_tracer" not in conv:
-        prov = TracerProvider(resource=_res(conv["res"]), id_generator=BoIds())
+        prov = with_marker(TracerProvider(resource=_res(conv["res"]), id_generator=BoIds()))
         prov.add_span_processor(SimpleSpanProcessor(SINK))
         conv["bo_tracer"] = prov.get_tracer("concierge-android")
     return conv["bo_tracer"]

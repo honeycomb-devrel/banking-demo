@@ -3,17 +3,18 @@
 R, SPANS and LOGS are objects that are never rebound, so other modules can import them by name.
 Seed R with R.seed(); set RUN_ID before the first span is created.
 """
-import hashlib, json, math, random
+import hashlib, json, math, random, uuid
 from opentelemetry._logs import LogRecord
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.id_generator import IdGenerator
 from opentelemetry.trace import SpanKind, Status, StatusCode, TraceFlags, set_span_in_context
 
+from . import beats
 from .catalog import BACKEND_VERSION
 
 
@@ -59,22 +60,48 @@ class BoIds(IdGenerator):  # ids of the back-office spans (and of the span the c
 
 _providers = {}
 RUN_ID = "run-unset"  # the CLI sets this before the first span
+STORY_MARKER = False  # the CLI sets this before the first span: --story-marker puts app.story on every span and log record
 
 
-def _res(attrs): return Resource.create({**attrs, "run.id": RUN_ID})
+class StoryMarker(SpanProcessor, LogRecordProcessor):
+    """Sets app.story to the story in force at the start of a span (or at the time of a log record), if one is."""
+    def on_start(self, span, parent_context=None):
+        if story := beats.story_at(span.start_time):
+            span.set_attribute("app.story", story)
+    def on_emit(self, log_record):
+        if story := beats.story_at(log_record.log_record.timestamp):
+            log_record.log_record.attributes["app.story"] = story
+    def on_end(self, span): pass
+    def shutdown(self): pass
+    def force_flush(self, timeout_millis=30000): return True
+
+
+def with_marker(p):
+    """The tracer provider `p`, with the story marker if --story-marker asked for it."""
+    if STORY_MARKER:
+        p.add_span_processor(StoryMarker())
+    return p
+
+
+def _res(attrs):
+    """service.instance.id comes from the attributes and the run id, not from the SDK's random one, so the same seed gives the same data (exports are compared byte by byte)."""
+    iid = str(uuid.UUID(bytes=hashlib.md5(json.dumps([RUN_ID, attrs], sort_keys=True, default=str).encode()).digest()))
+    return Resource.create({"service.instance.id": iid, **attrs, "run.id": RUN_ID})
 def provider(svc, bo=False):
     if (svc, bo) not in _providers:
         p = TracerProvider(resource=_res({"service.name": svc, "service.version": BACKEND_VERSION,
                                           "deployment.environment.name": "production",
                                           "host.name": hashlib.md5(svc.encode()).hexdigest()[:12],
                                           "host.arch": "arm64"}), id_generator=BoIds() if bo else Ids())
-        p.add_span_processor(SimpleSpanProcessor(SINK if bo else SPANS))
+        with_marker(p).add_span_processor(SimpleSpanProcessor(SINK if bo else SPANS))
         _providers[(svc, bo)] = p
     return _providers[(svc, bo)]
 def reset_providers(): _providers.clear()
 def tracer(svc, prov=None, bo=False): return (prov or provider(svc, bo)).get_tracer(svc)
 def logger_for(attrs, scope):
     lp = LoggerProvider(resource=_res(attrs))
+    if STORY_MARKER:
+        lp.add_log_record_processor(StoryMarker())
     lp.add_log_record_processor(SimpleLogRecordProcessor(LOGS))
     return lp.get_logger(scope)
 

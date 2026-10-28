@@ -134,27 +134,49 @@ def begins(name, seed, lo, hi):
 
 SHOWCASE_FILL = .75      # share of a showcase window that the stories fill; the rest is random gaps between them
 SHOWCASE_FLOOR = 2 * MIN  # no story is squeezed below this, so the short ones stay visible in a short window
+SHOWCASE_LONG_SHARE = 1 / 6  # real-length mode: the least share of the window the stories above the limit get
 SHOWCASE_CAP_H = 8        # a story longer than this (the 72 h, 48 h and 35 h ones) takes the room of 8 h when the window is shared out, so the short stories get more of it
 
 
-def showcase(names, seed, lo, hi):
+def _real_length_durations(order, keep_h, window):
+    """How long each story plays when stories of `keep_h` hours or less keep their real length (see showcase). The long stories get what the short ones
+    leave of the window, at least SHOWCASE_LONG_SHARE of it, with one common factor, so their ratios stay. If the short ones do not fit the rest, they
+    share one factor too (that is the case with all the stories in a day: together the short ones are longer than 24 h)."""
+    short = [n for n in order if length(n) <= keep_h]
+    long_ = [n for n in order if n not in short]
+    short_real, long_real = sum(length(n) * HOUR for n in short), sum(length(n) * HOUR for n in long_)
+    long_room = min(long_real, max(window - short_real, SHOWCASE_LONG_SHARE * window)) if long_ else 0
+    ks = min(1.0, (window - long_room) / short_real) if short else 1.0
+    kl = long_room / long_real if long_ else 1.0
+    dur = {n: max(SHOWCASE_FLOOR, (ks if n in short else kl) * length(n) * HOUR) for n in order}
+    if sum(dur.values()) > window:
+        raise ValueError(f"the window is too short for {len(order)} stories (each takes at least {SHOWCASE_FLOOR // MIN} min)")
+    return dur
+
+
+def showcase(names, seed, lo, hi, real_up_to_h=None):
     """Every story in `names` once, one after another over the window from lo to hi, for a short run that shows them all. The window sets the
     scale: one factor k (at most 1: a long window gives room, it does not stretch a story) shrinks every story (all offsets, so a two-phase story keeps its proportions), chosen so the stories fill
     SHOWCASE_FILL of the window. A story longer than SHOWCASE_CAP_H counts as SHOWCASE_CAP_H hours there, so a 72 h story is only 16 times as long as a 30 min one, not 144 times. A story is never shorter than SHOWCASE_FLOOR; if that is needed, the
     others give up the time. A day of window shows far more of each arc than an hour does. The order is shuffled by the seed and the rest of
-    the window is split into random gaps. Returns (name, begin, stretch) in time order; play(name, begin, stretch) gives the beats."""
+    the window is split into random gaps. Returns (name, begin, stretch) in time order; play(name, begin, stretch) gives the beats.
+    real_up_to_h (for a window of a day): stories of that many hours or less play at real length and only the longer ones are scaled
+    (_real_length_durations); the stories then fill the whole window, so there are no gaps."""
     rng = random.Random(f"{seed}:showcase")
     order = list(names)
     rng.shuffle(order)
-    real = {n: min(length(n), SHOWCASE_CAP_H) * HOUR for n in order}   # what a story takes of the window before it is shrunk
-    budget, floored = SHOWCASE_FILL * (hi - lo), set()
-    while True:
-        k = min(1.0, (budget - len(floored) * SHOWCASE_FLOOR) / sum(real[n] for n in order if n not in floored))   # never longer than the real story
-        more = {n for n in order if n not in floored and k * real[n] < SHOWCASE_FLOOR}
-        if not more:
-            break
-        floored |= more
-    dur = {n: SHOWCASE_FLOOR if n in floored else k * real[n] for n in order}
+    if real_up_to_h is None:
+        real = {n: min(length(n), SHOWCASE_CAP_H) * HOUR for n in order}   # what a story takes of the window before it is shrunk
+        budget, floored = SHOWCASE_FILL * (hi - lo), set()
+        while True:
+            k = min(1.0, (budget - len(floored) * SHOWCASE_FLOOR) / sum(real[n] for n in order if n not in floored))   # never longer than the real story
+            more = {n for n in order if n not in floored and k * real[n] < SHOWCASE_FLOOR}
+            if not more:
+                break
+            floored |= more
+        dur = {n: SHOWCASE_FLOOR if n in floored else k * real[n] for n in order}
+    else:
+        dur = _real_length_durations(order, real_up_to_h, hi - lo)
     cuts = sorted(rng.random() for _ in order)                    # the free time, split into len(order) gaps (one before each story)
     free = (hi - lo) - sum(dur.values())
     gaps = [(c - p) * free for p, c in zip([0] + cuts[:-1], cuts)]
@@ -179,6 +201,11 @@ def plan(specs, seed, lo, hi):
 
 
 def _at(t): return [b for b in ACTIVE if b.start <= t < b.end]
+
+
+def story_at(t):
+    """The name of the story in force at time t (its first beat in force), or None. The --runaway trial is no story."""
+    return next((b.name for b in _at(t) if b.name in STORIES), None)
 
 
 def volume(t):

@@ -408,6 +408,39 @@ class TestShowcase:
         assert self.plan(6, seed=1) == a
         assert [n for n, _, _ in self.plan(6, names=["market-sell-off", "app-hangs-on-send"])] in (["market-sell-off", "app-hangs-on-send"], ["app-hangs-on-send", "market-sell-off"])
 
+    DAY = 24 * beats.HOUR - 20 * MIN       # the usable part of a 24 h window (traffic.usable_end)
+    SHORT = ["rate-limit-afternoon", "trades-service-slow", "market-sell-off", "busy-rebalance-morning", "portfolio-service-timeouts"]   # 4 + 2.5 + 3 + 3 + 7 = 19.5 h
+    LONG = ["app-hangs-on-send", "prompt-change-lowers-quality", "portfolio-specialist-totals-bug"]                                  # 72 h, 48 h, 35 h
+
+    def real(self, names, seed=3, window=None):
+        window = window or self.DAY
+        return beats.showcase(names, seed, self.LO, self.LO + window, real_up_to_h=7), window
+
+    def test_with_a_real_length_limit_the_short_stories_play_at_real_length_and_the_long_three_share_the_rest_with_one_factor(self):
+        plays, window = self.real(self.SHORT + self.LONG)
+        k = {n: f for n, _, f in plays}
+        assert all(k[n] == 1.0 for n in self.SHORT)                                                    # 19.5 h of the day at real length
+        assert 0 < k["app-hangs-on-send"] < 1 and len({round(k[n], 9) for n in self.LONG}) == 1         # one common factor below 1, so 72 : 48 : 35 stays
+        used = sum(beats.length(n) * f for n, _, f in plays) * beats.HOUR
+        assert used == pytest.approx(window)                                                             # the long three get all of the rest of the day
+        for (n, t, f), (_, t2, _) in zip(plays, plays[1:]):
+            assert t + beats.length(n) * f * beats.HOUR <= t2 + 1000                                    # one after another, nothing stacked (float ns)
+        n, t, f = plays[-1]
+        assert plays[0][1] == self.LO and t + beats.length(n) * f * beats.HOUR <= self.LO + window + 1000
+
+    def test_when_the_short_stories_do_not_fit_they_share_one_factor_and_the_long_ones_get_a_sixth_of_the_window(self):
+        plays, window = self.real(list(beats.STORIES))                                                  # all 13 stories: the short ones alone are 33.5 h
+        short = {n: f for n, _, f in plays if beats.length(n) <= 7}
+        long_ = {n: f for n, _, f in plays if beats.length(n) > 7}
+        assert len(short) == 10 and len({round(f, 9) for f in short.values()}) == 1 and max(short.values()) < 1
+        assert sum(beats.length(n) * f for n, f in long_.items()) * beats.HOUR == pytest.approx(beats.SHOWCASE_LONG_SHARE * window)
+        assert sum(beats.length(n) * f for n, _, f in plays) * beats.HOUR == pytest.approx(window)
+        with pytest.raises(ValueError, match="too short"):
+            self.real(list(beats.STORIES), window=10 * MIN)
+
+    def test_without_a_limit_nothing_changes(self):
+        assert beats.showcase(self.SHORT + self.LONG, 3, self.LO, self.LO + self.DAY) == beats.showcase(self.SHORT + self.LONG, 3, self.LO, self.LO + self.DAY, real_up_to_h=None)
+
 
 class TestBeats:
     def test_a_beat_changes_only_what_it_names_and_only_inside_its_window(self, monkeypatch):

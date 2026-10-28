@@ -132,6 +132,16 @@ environment, top traces far above 18 spans from at least four root span names wi
 by a slow `funding.request`. Status: code done; not sent. Open decision (owner): the days 10-13..10-21 are already in the environment and in `runs.log`, so the overlap guard
 refuses to add back-office traces to them. Either send new days only, or `env-reset` and resend the week as on 10-21.
 
+## O13. Export for takeout-telemetry (issue #36)
+
+`python3 -m concierge --showcase --hours 24 --export DIR` writes `traces.jsonl`, `logs.jsonl` and `shapes.yaml` that takeout-telemetry's replayer can send again and again (README, "Export for takeout-telemetry"):
+
+- one OTLP/HTTP JSON request body per line, hex ids, quoted nanosecond timestamps, `service.name` on every resource, `run.id` named `build.id`; R1-R15 pass before anything is written; `runs.log` gets an `export` line without `env=`;
+- `shapes.yaml` computed fields match the files and the prose is generated; takeout's `packer check` says `ready to upload`;
+- `beats.showcase(real_up_to_h=7)` keeps the short stories at real length; `--daytime` keeps the traffic shape; `--story-marker` adds `app.story`.
+
+Done when: `python3 -m pytest` is green and a 24 h export passes `packer check`. Status: done; blocked-by #41 only for the customer spread (the 24 h defaults use 480 customers as a stop-gap).
+
 ## Later / open questions
 
 - Clean up the legacy `legacy/card_auth_traffic*.py` scripts once the card-auth demo no longer needs them.
