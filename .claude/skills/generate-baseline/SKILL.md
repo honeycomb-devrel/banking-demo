@@ -9,7 +9,7 @@ Sends normal traffic (no spikes) with `card_auth.baseline`. Only root spans are 
 
 ## Rules
 - Never overlap a window that already has data. Overlap mixes runs and breaks BubbleUp.
-- Never add per-run varying tags. `run.id` is the only one. Keep `service.version` as is.
+- Never add per-run varying tags. `build.id` is the only one. Keep `service.version` as is.
 - Never print `HONEYCOMB_API_KEY`.  the run refuses a window that overlaps another baseline in `runs.log`, ends less than 1 h ago, or starts over 30 days ago.
 - Never put "moov" in telemetry.
 
@@ -26,7 +26,7 @@ Sends normal traffic (no spikes) with `card_auth.baseline`. Only root spans are 
 3. **Ask the user** with AskUserQuestion: offer the gaps as options, with the length. One question at a time.
    If the user names their own window, check it against step 1 and warn if it overlaps.
 4. **Dry run:** `python3 -m card_auth.baseline --start <ISO UTC> --hours <h> --dry-run`. Show the plan.
-5. **Run** 🚀 `python3 -m card_auth.baseline --start <ISO UTC> --hours <h>`. It prints `run_id=...` and appends to `runs.log`. If it ends with "did not accept every batch", `runs.log` has a `status=failed` or `partial` line that blocks the window; check Honeycomb before you retry.
-6. **Verify** with `run_query`: filter `run.id = <run_id>`, `COUNT` by `name`, time range covering the window.
+5. **Run** 🚀 `python3 -m card_auth.baseline --start <ISO UTC> --hours <h>`. It prints `build_id=...` and appends to `runs.log`. If it ends with "did not accept every batch", `runs.log` has a `status=failed` or `partial` line that blocks the window; check Honeycomb before you retry.
+6. **Verify** with `run_query`: filter `build.id = <build_id>`, `COUNT` by `name`, time range covering the window.
    Expect only `card_present purchase` and `ecommerce checkout`.
-7. **Report:** run.id, window, trace count, query link. Tell the user to run `/generate-outliers` next, with this run.id.
+7. **Report:** build.id, window, trace count, query link. Tell the user to run `/generate-outliers` next, with this build.id.

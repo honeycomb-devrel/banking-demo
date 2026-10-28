@@ -37,6 +37,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 | `conversation.py` | One conversation: app launch, turns, feedback taps. |
 | `traffic.py` | When conversations start, and `generate()`. |
 | `validate.py` | The offline checks R1-R15 and `collect()`. |
+| `export.py` | `--export`: OTLP JSONL (`traces.jsonl`, `logs.jsonl`) and `shapes.yaml` for the takeout-telemetry replayer (see "Export for takeout-telemetry"). |
 | `cli.py` | `python3 -m concierge`: report (`--trees` adds one sample span tree for each back-office process), guards, send, `runs.log` (the line holds `seed=`, `customer_seed=`, `customers=`, `per_day=`, `story=` and `runaway=`, so a run can be rebuilt from it). `--customers` is at most 480 (the number of different names). `--story` applies the beats; `--customer-seed` keeps the same people across runs. `--seed` is optional: without it every run draws a fresh random seed, prints it (`window ... seed N`) and records it as `seed=N` at the end of its `runs.log` line. Pass `--seed N` (and the same `--customer-seed`, `--per-day`) to rebuild exactly that data. |
 | `beats.py` | Stories: named scenarios that change traffic, outcomes, latency or eval scores for a while. A story (`STORIES`) is beats at offsets in hours from its own start; it has no calendar dates. **A run plays every story by default, each at random times:** per story, a slot of 7 or 14 days gets a random number of runs (for example 1-3 a week for `rate-limit-afternoon`, 1 per 14 days for `app-hangs-on-send`), on random days at a random time inside the story's own hours (the sell-off at the 13Z open, the release bug on a weekday afternoon), so the count and the gaps vary. A story never overlaps itself, and two stories never begin within an hour of each other. The times come from the story seed (`--story-seed`, default fresh and random, printed and recorded as `story_seed=` in `runs.log`) and the clock, never from the window asked about, so the day-by-day runs of a backfill agree and a story that runs across midnight is in both days. `--story NAME` plays only that story (random times); `--story NAME@TIME` plays it once at TIME; `--no-stories` plays none; `--list-stories` prints them. **`--showcase`** plays every story (or the `--story NAME` ones) once, one after another, in dense even traffic (`--showcase-rate`, default 240 conversations an hour), to build a short file that shows them all: the window sets the scale, one factor shrinks every story (none below 2 min, none longer than real), so 1 h compresses the stories about 1:465 and 24 h about 1:10, and a longer window shows more of each arc; the order and the gaps are random (`--story-seed`). The last 20 min of any window take no new conversations. The stories: `rate-limit-afternoon`, `trades-service-slow`, `market-sell-off`, `busy-rebalance-morning`, `portfolio-service-timeouts`, `app-hangs-on-send` (the newest release in `catalog.RELEASES` when it begins), `prompt-change-lowers-quality` and `portfolio-specialist-totals-bug`, and five back-office stories (see "Back office"): `payday-sweep-burst`, `venue-slow-afternoon`, `sweep-worker-stuck`, `bank-outage-ach-returns` and `settlement-fails-spike`. The runaway valuation conversations (`RUNAWAY_PER_DAY`) are not a story: every run has them. |
 | `backfill.py` | `python3 -m concierge.backfill --start 2026-09-22T04:00Z --days 14` (the environment comes from the key; `--env-name` may repeat it): one run per day, oldest first, skips days already in `runs.log`. Add `--dry-run` first. The story times are drawn once for the whole backfill (one story seed, printed); `--story`, `--no-stories` and `--story-seed` work as in `concierge`. Each day draws its own random seed; `--seed N` makes day i use N + i. Review a dry run and send with the seed it printed, so the data sent is the data reviewed. |
@@ -55,6 +56,7 @@ and points `.env` and `runs.log` at empty temporary files. What it covers:
 | --- | --- |
 | `test_validate.py` | Each rule R1-R15 of the offline validator (R10-R15: the back office, see "Back office"): a valid trace, a deliberate break, and both sides of each limit (50 ms, 5 %, 5 min, 1 s). Includes the two R2 exceptions (a tagged DB span, a SERVER span after a client hang-up) and R9 (every `invoke_agent` has an answer, except the hung-up one). |
 | `test_concierge_generation.py` | The runaway valuation scenario (see below); a 1,000-turn run passes the validator and is repeatable per seed; traces cross the split services; turn counts, think time, growing history; every outcome (timeout, 429, abandoned, runaway, agent bug); one error chain per timeout and the tagged DB span that outlives it; hang-up lengths and the server spans that end after the client; the conversation id only on agent and model spans; evaluation records and feedback events are stamped at the end of the span they belong to and follow the outcome; customers, app versions and the volume shape. |
+| `test_concierge_export.py` | `--export`: hex ids, quoted nanosecond timestamps, one request per line, `service.name` and `build.id` (no `build.id`) on every resource; `shapes.yaml` computed fields equal a recount of the files; same seed, same bytes; line order and size limit; nothing written after a failed validation or in a dry run; the `runs.log` line; `app.story`; the 24 h defaults. |
 | `test_concierge_cli.py` | The guards before a send (1 h rule, age limit, key, never `trading-system-app` in any capitalisation, no overlap with `runs.log`, also as a dry-run warning), what is written to `runs.log`, and that a rejected or half-sent batch leaves a `failed` or `partial` line that still blocks the window. |
 | `test_card_auth.py` | Trace structure, stand-in versus acquirer timeout under a spike, that a spike only hits the degraded gateway node, the offline checks, the platform weights of `pick`, and both command lines with the same guards as the Concierge. |
 | `test_trading_evals.py` | The evaluation records never set `gen_ai.operation.name` (pitfall 1) and point at the scored span; an unknown flag sends nothing; a send is logged and not repeated by accident. |
@@ -212,6 +214,47 @@ days are 24 h from 04:00Z, so the 02:00, 03:00 and 20:00 runs each fall inside o
 back-office random source is seeded from the run seed, so `--seed N` rebuilds the same data. A day of 250 conversations is about 14k Concierge spans and 9k back-office
 spans (`--trees` prints a sample trace of each process).
 
+## Export for takeout-telemetry (issue #36)
+
+```bash
+python3 -m concierge --showcase --hours 24 --export DIR            # about 4 min, 3 GB of memory; add --dry-run to build and check without writing
+```
+
+writes one replayable shape of 24 h with every story in it, for [takeout-telemetry](https://github.com/honeycombio/takeout-telemetry)'s `scripts/live-replay` or replay job on a host
+you run. **Nothing is sent**, and the exporter never touches S3 or AWS: copy `DIR` to a bucket yourself. The export has no menu item and no menu fragment (menu shapes: #37, #38, #39).
+
+| File | What |
+| --- | --- |
+| `traces.jsonl`, `logs.jsonl` | One OTLP/HTTP JSON request body per line (`resourceSpans`, `resourceLogs`); no metrics file, the simulator emits none. |
+| `shapes.yaml` | The descriptor: computed fields (`start-time`, `end-time`, `duration`, `total-events`, `event-breakdown`, `signals`, `services`, `files`), prose made from the options and the story list (no `TODO`, so no review step), and a `provenance` block (tool, `seed`, `customer-seed`, `story-seed`, `build-id`, every option). |
+
+The files sit side by side in `DIR`, not in a `jsonl/` subfolder: that is what `python -m packer check` accepts (its gate wants plain file names), and the replayer resolves `<dir>/<name>` either way.
+To check a directory: copy it to `<scratch>/out/` and run `python -m packer check --workdir <scratch>` from takeout's `src/packer`; it must say `ready to upload`.
+
+**Format.** Hex ids in lower case (`traceId`, `spanId`, `parentSpanId`, also in links; the SDK's JSON gives base64). Timestamps are quoted nanosecond strings; log records set `timeUnixNano`.
+Every resource has `service.name`. The replayer rewrites `traceId`, `session.id` and `gen_ai.conversation.id` on every repeat. `build.id` is named **`build.id`** in the files (one fixed value
+per export, derived from the options and seeds, so the same seeds give the same bytes); everything else (live sends, `runs.log`, the validator) keeps `build.id`.
+**Lines.** Grouped by trace, in time order of the earliest event (the replayer sends a line at that moment and merges the files by it). Neighbouring traces share a line while it holds at most
+200 spans (log records) and their first events are within 10 s; a line is never longer than 1 MiB (`export.MAX_LINE_BYTES`): a bigger trace (a runaway valuation, about 1.25 MB) is cut in halves into
+neighbouring lines. The export prints the longest line of each file (`wc -L`, the lines are ASCII).
+
+**Rules of an export.** It runs the checks R1-R15 on the whole set first and writes nothing if one fails. `--env-name` is refused, and so is a `DIR` that already holds an export. The 1 h and age rules and
+the `runs.log` window do not apply (nothing is sent), so `--start` defaults to a fixed anchor, `2026-10-13T04:00Z` (a Tuesday, midnight US Eastern in daylight time); the replayer re-dates it anyway. Each
+export adds one `export` line to `runs.log` with the seeds and options and no `env=`, so it never blocks a send window. `--story-marker` (off by default) puts `app.story`, the story in force when
+a span starts or a log record is stamped, on every span and log record.
+
+**A showcase of 24 h or more is a day to replay.** Unless a flag says otherwise it keeps the Eastern daytime shape (`--daytime`; the showcase rate, default 240, is then the average hour, so 5,760 a day, and
+`--per-day` sets the day instead), plays stories of 7 h or less at real length and scales only the longer ones (`--real-up-to-h 7`), and uses 480 customers (`--customers`, until #41 raises the limit
+of names). `beats.showcase` with `real_up_to_h`: the long stories share the room the short ones leave (at least a sixth of the window) with one common factor, so their ratios stay; the stories fill the window
+with no gaps. **With all 13 stories the short ones alone are 33.5 h, so they do not fit 24 h:** they share one factor too (about 1:1.7), the three long ones get a sixth of the day (1:39). With the eight stories before the back office (`--story NAME` for each; the five short ones are 19.5 h) the short ones play at real length.
+
+**Measured** (seed 5, story seed 11, `--story-marker`, 13 stories): 7,662 conversations (the stories add volume on top of 5,760: the sell-off and the rate-cut morning are 2.4x and 1.8x), 575,912 spans + 108,432 log records
+= 684,344 events (back-office traces included), 688 MB of traces + 139 MB of logs, longest line 738,149 bytes. That is about twice the 308,000-355,000 events estimated in #36 before the back office (#35) and the story
+volume. Lower `--showcase-rate` for a smaller file (events scale with it).
+**The join between passes.** `live-replay` tiles passes one capture span apart, and the span is the first to the last event, 23 h 40 min (the last 20 min take no new conversations), not 24 h. So there is no
+dead gap at the join (turn starts per 10 min: 32, 17, 19, 8, 18, 17 in the first hour of the file and 52, 45, 34, 26, 56, 26 in the last), but a pass is 20 min short of a day: repeated passes drift against the
+Eastern clock by 20 min each, and the daytime peak moves earlier every day.
+
 ## The current goal
 
 The talk and booth need **two weeks** of telemetry that looks like real agentic conversations
@@ -333,7 +376,7 @@ Question: can we send events with future timestamps, so a demo is prepared ahead
 **Rule changes it needs:**
 
 - The "end at least 1 h before now" rule stays for send-now backfills. A stored batch must instead start at or after now.
-- `runs.log` gets a `pending` line (with `env=`, `run.id`, `window=`) so the window is not generated twice, plus `released` and `cancelled` lines. A cancelled run must not block its window.
+- `runs.log` gets a `pending` line (with `env=`, `build.id`, `window=`) so the window is not generated twice, plus `released` and `cancelled` lines. A cancelled run must not block its window.
 - R1 must also check log records. Evaluation records are stamped at the end of the span they score (their `evaluation.judged_at_unix_nano` attribute is 2-8 s later), so they stay inside the window with it. The validator checks log records for R7 and R8 only.
 - R6 (idle gap) is checked on the full batch before it is split into units.
 

@@ -79,16 +79,16 @@ class TestRunLog:
     def write(self, *lines):
         runlog.RUNS_LOG.write_text("\n".join(lines) + "\n")
 
-    def test_run_id_format(self):
-        assert re.fullmatch(r"run-\d{8}T\d{6}Z-[0-9a-f]{6}", runlog.new_run_id())
-        assert runlog.new_run_id() != runlog.new_run_id()
+    def test_build_id_format(self):
+        assert re.fullmatch(r"build-\d{8}T\d{6}Z-[0-9a-f]{6}", runlog.new_build_id())
+        assert runlog.new_build_id() != runlog.new_build_id()
 
     def test_log_run_appends_without_touching_earlier_lines(self):
         self.write("old line")
-        runlog.log_run("baseline", "run_id=x")
+        runlog.log_run("baseline", "build_id=x")
         first, second = runlog.RUNS_LOG.read_text().splitlines()
         assert first == "old line"
-        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ baseline run_id=x", second)
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ baseline build_id=x", second)
 
     @pytest.mark.parametrize("start,end,overlaps", [
         ("2026-10-13T14:00Z", "2026-10-13T15:00Z", True),    # inside
@@ -100,30 +100,30 @@ class TestRunLog:
         ("2026-10-12T00:00Z", "2026-10-12T08:00Z", False),
     ])
     def test_find_overlap_boundaries(self, start, end, overlaps):
-        self.write("2026-10-16T20:20:10Z concierge-sim run_id=r env=sim conversations=1 spans=1 "
+        self.write("2026-10-16T20:20:10Z concierge-sim build_id=r env=sim conversations=1 spans=1 "
                    "window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z")
         found = runlog.find_overlap("sim", parse_utc(start), parse_utc(end))
         assert (found == "2026-10-13T13:00:00Z..2026-10-13T21:00:00Z") if overlaps else found is None
 
     def test_find_overlap_reads_lines_with_and_without_a_seed(self):
-        self.write("t concierge-sim run_id=r env=sim conversations=1 spans=1 window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z seed=482913377")
+        self.write("t concierge-sim build_id=r env=sim conversations=1 spans=1 window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z seed=482913377")
         assert runlog.find_overlap("sim", self.A, self.B) == "2026-10-13T13:00:00Z..2026-10-13T21:00:00Z"
 
     def test_other_environments_and_name_prefixes_do_not_count(self):
         w = "window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z"
-        self.write(f"t concierge-sim run_id=r env=sim-other conversations=1 {w}",
-                   f"t concierge run_id=r {w}",           # an old line with no env
-                   "t legacy v4 window-not-set (no run.id)")
+        self.write(f"t concierge-sim build_id=r env=sim-other conversations=1 {w}",
+                   f"t concierge build_id=r {w}",           # an old line with no env
+                   "t legacy v4 window-not-set (no build.id)")
         assert runlog.find_overlap("sim", self.A, self.B) is None
         assert runlog.find_overlap("sim-other", self.A, self.B) is not None
 
     def test_a_reset_environment_has_no_earlier_runs_but_keeps_later_ones(self):
         w = "window=2026-10-13T13:00:00Z..2026-10-13T21:00:00Z"
-        self.write(f"t concierge-sim run_id=r env=sim conversations=1 {w}", f"t concierge-sim run_id=o env=other conversations=1 {w}")
+        self.write(f"t concierge-sim build_id=r env=sim conversations=1 {w}", f"t concierge-sim build_id=o env=other conversations=1 {w}")
         runlog.reset_env("sim")
         assert runlog.find_overlap("sim", self.A, self.B) is None           # sim was deleted and created again
         assert runlog.find_overlap("other", self.A, self.B) is not None     # another environment is untouched
-        runlog.log_run("concierge-sim", f"run_id=n env=sim conversations=1 {w}")
+        runlog.log_run("concierge-sim", f"build_id=n env=sim conversations=1 {w}")
         assert runlog.find_overlap("sim", self.A, self.B) is not None       # a run after the reset counts again
 
     def test_no_log_file(self):

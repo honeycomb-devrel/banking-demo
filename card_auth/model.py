@@ -31,7 +31,7 @@ ACQUIRER_TIMEOUT_MS = 30000
 MAX_SPAN = 10 * MIN
 
 providers = {}
-RUN_ID = None
+BUILD_ID = None
 EXPORTER = None  # tests: one in-memory exporter that receives the spans of every service
 CHECK = None     # a real run: the Checker that every service reports to
 
@@ -75,10 +75,10 @@ class Checker(SpanProcessor):
         return self.roots, errs
 
 
-def init(run_id, exporter=None):
+def init(build_id, exporter=None):
     """Start a run. With an exporter (tests), every span of every service goes to it. Without one, a Checker keeps the root spans for finish()."""
-    global RUN_ID, EXPORTER, CHECK
-    RUN_ID, EXPORTER = run_id, exporter
+    global BUILD_ID, EXPORTER, CHECK
+    BUILD_ID, EXPORTER = build_id, exporter
     CHECK = None if exporter else Checker()
     providers.clear()
 
@@ -87,7 +87,7 @@ def tracer(svc):
     if svc not in providers:
         p = TracerProvider(resource=Resource.create({"service.name": svc, "service.version": VERSION,
                                                      "deployment.environment.name": "production",
-                                                     "run.id": RUN_ID}))
+                                                     "build.id": BUILD_ID}))
         p.add_span_processor(SimpleSpanProcessor(EXPORTER) if EXPORTER is not None else CHECK)
         providers[svc] = p
     return providers[svc].get_tracer(svc)

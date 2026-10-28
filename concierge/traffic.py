@@ -55,9 +55,9 @@ def runaway_picks(times, start, endt, at_least_one=False):
     return picks
 
 
-def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False, back_office=True):
+def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None, showcase=False, back_office=True, daytime=False):
     """pool_seed picks the customers (default: seed), so runs for different days can share the same people.
-    showcase: a short window of even, dense traffic (1 min slots, no daytime shape), see beats.showcase.
+    showcase: a short window of even, dense traffic (1 min slots, no daytime shape), see beats.showcase. daytime: keep the daytime shape in a showcase (for a window of a day).
     back_office: also build the traces behind the confirm tools and around the card account (backoffice.py). They draw from BO, never from R."""
     R.seed(seed if pool_seed is None else pool_seed)
     BO.seed(f"backoffice:{seed}")
@@ -67,7 +67,8 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None,
     customers = make_customers(ncust)
     if pool_seed is not None:
         R.seed(seed)
-    times = schedule(start, endt, per_day, *((MIN, True) if showcase else ()))
+    slots = (MIN, not daytime) if showcase else ()
+    times = schedule(start, endt, per_day, *slots)
     convs = []
     while True:
         picks = runaway_picks(times, start, endt, at_least_one=showcase)
@@ -83,5 +84,5 @@ def generate(start, endt, per_day, seed, ncust=300, min_turns=0, pool_seed=None,
             if back_office:
                 backoffice.run(customers, convs, start, endt, per_day)
             return convs
-        times = schedule(start, endt, per_day, *((MIN, True) if showcase else ()))  # self-test only: keep going until enough turns
+        times = schedule(start, endt, per_day, *slots)  # self-test only: keep going until enough turns
 

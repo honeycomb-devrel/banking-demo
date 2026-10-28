@@ -9,7 +9,7 @@ from . import beats
 from .catalog import AGENT_BUG_OUTCOME, AGENT_BUG_TOOL, CHIPS, FLOWS, OUTCOMES, QUEUE_TOOLS, RUNAWAY_FLOW, RUNAWAY_OUTCOME, STEP_INTENT
 from .customers import alloc, app_version
 from .evals import emit_evals
-from .runtime import BO, INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer
+from .runtime import BO, INTERNAL, SPANS, R, _res, Ids, hexid, leaf, ln, log, logger_for, ms, tracer, with_marker
 from .script import plan_for
 from .turn import Turn, msg_asst, msg_user
 
@@ -124,7 +124,7 @@ def build_conv(c, t_start, runaway=False):
            "device.model.identifier": dev[2], "os.name": "Android", "os.type": "linux", "os.version": dev[3], "android.os.api_level": dev[4],
            "os.build_id": dev[5], "network.carrier.name": c["carrier"][0], "network.carrier.mcc": c["carrier"][1],
            "network.carrier.mnc": c["carrier"][2], "network.carrier.icc": "us", "network.connection.type": conn}
-    prov = TracerProvider(resource=_res(res), id_generator=Ids())
+    prov = with_marker(TracerProvider(resource=_res(res), id_generator=Ids()))
     prov.add_span_processor(SimpleSpanProcessor(SPANS))
     tr, lg = tracer("concierge-android", prov), logger_for(res, "concierge-android")
     conv["res"] = res

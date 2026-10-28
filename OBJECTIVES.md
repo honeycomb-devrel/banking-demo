@@ -76,7 +76,7 @@ Done when: the user agrees to the table, and it is copied into `README.md`.
 ## O7. Two-week backfill driver
 
 - Window: the 14 days ending at least 1 h before the run. Send one day at a time, oldest first.
-- Resumable: record each finished day in `runs.log` with the environment name and `run.id`. Re-running skips finished days and refuses to overlap.
+- Resumable: record each finished day in `runs.log` with the environment name and `build.id`. Re-running skips finished days and refuses to overlap.
 - Stories (`concierge/beats.py`): every run plays all of them by default, each at random times, a varied number of times with random gaps; none has a calendar date (`--story NAME[@TIME]`, `--no-stories`, `--story-seed`). Each one is found by a query in the demo: a slow day on one tool backend (timeouts cluster on `get_portfolio_breakdown`), a provider rate-limit afternoon, a new app version with a bug, a prompt change that raises or lowers eval scores, a quiet weekend, and an agent that blows up (O11).
 - Size: estimate events per day in the dry run (conversations × turns × about 10 spans) and check the Honeycomb plan limit before sending.
 - Done when: the dry run prints per-day counts and the estimated total, and a one-day real run matches the estimate within 10%.
@@ -131,6 +131,16 @@ environment, top traces far above 18 spans from at least four root span names wi
 `queue.wait_ms` over time with the payday burst, one `ticket.id` found in the Concierge trace, its worker trace(s) and its status requests, and a decline `51` explained
 by a slow `funding.request`. Status: code done; not sent. Open decision (owner): the days 10-13..10-21 are already in the environment and in `runs.log`, so the overlap guard
 refuses to add back-office traces to them. Either send new days only, or `env-reset` and resend the week as on 10-21.
+
+## O13. Export for takeout-telemetry (issue #36)
+
+`python3 -m concierge --showcase --hours 24 --export DIR` writes `traces.jsonl`, `logs.jsonl` and `shapes.yaml` that takeout-telemetry's replayer can send again and again (README, "Export for takeout-telemetry"):
+
+- one OTLP/HTTP JSON request body per line, hex ids, quoted nanosecond timestamps, `service.name` on every resource, `build.id` named `build.id`; R1-R15 pass before anything is written; `runs.log` gets an `export` line without `env=`;
+- `shapes.yaml` computed fields match the files and the prose is generated; takeout's `packer check` says `ready to upload`;
+- `beats.showcase(real_up_to_h=7)` keeps the short stories at real length; `--daytime` keeps the traffic shape; `--story-marker` adds `app.story`.
+
+Done when: `python3 -m pytest` is green and a 24 h export passes `packer check`. Status: done; blocked-by #41 only for the customer spread (the 24 h defaults use 480 customers as a stop-gap).
 
 ## Later / open questions
 
