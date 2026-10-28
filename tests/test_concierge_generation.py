@@ -1079,3 +1079,21 @@ class TestCheckTicket:
             ss = [x for x in sim.spans if x["tid"] == s["tid"]]
             assert next(x for x in ss if x["name"] == "invoke_agent Concierge")["a"]["gen_ai.output.messages"]       # the Concierge still answers (R9)
             assert not any(x["name"] == "GET /v1/tickets/{ticket_id}" and "ticket.state" in x["a"] for x in ss)
+
+    def test_a_dense_hour_still_has_customers_who_ask(self):
+        """The same customers come back within minutes in a dense run, and a status turn needs room before the next conversation of its customer. Once a check
+        was turned down for 5 minutes of room that it does not need, so a showcase hour with 33 tickets had one (this is that hour, 2026-10-27T18:00Z)."""
+        from concierge.traffic import hour_weights, usable_end
+        lo = parse_utc("2026-10-27T18:00Z")
+        plays = beats.showcase(list(beats.STORIES), 391286977, lo, usable_end(lo + 60 * MIN))
+        beats.ACTIVE[:] = [b for n, at, k in plays for b in beats.play(n, at, k)]
+        convs = generate(lo, lo + 60 * MIN, 240 / max(hour_weights()), 323074599, 300, pool_seed=1, showcase=True)
+        tickets = sum(len(c["tickets"]) for c in convs)
+        asked = [c for c in convs if c["turns"][-1][2] == "ticket status"]
+        assert tickets >= 30 and len(asked) >= 4
+        by_cust = defaultdict(list)
+        for c in convs:
+            by_cust[c["cust"]["id"]].append((c["turns"][0][0], c["turns"][-1][1]))
+        for spans in by_cust.values():
+            spans.sort()
+            assert all(a_end <= b_start for (_, a_end), (b_start, _) in zip(spans, spans[1:]))    # the extra turn never overlaps the customer's next conversation

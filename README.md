@@ -183,7 +183,7 @@ state it reports (`queued` with `queue.position` and `queue.eta_s`, `processing`
 traces say at the moment the status service reads the store, not a draw (validator R14). Searching one `ticket.id` returns the publish span in the Concierge
 trace, the worker trace(s) with their retries, and the status requests.
 
-**Asking the Concierge about a ticket (issue #43).** After a confirm answer, 35 % of customers ask the Concierge where the ticket stands (80 % if it is not done yet at that
+**Asking the Concierge about a ticket (issue #43).** After a confirm answer, 50 % of customers ask the Concierge where the ticket stands (85 % if it is not done yet at that
 moment): one more, last turn of that conversation ("Where is my transfer?", "Did my rebalance finish?", "Check ticket TKT-…"). The Concierge asks the new
 `TicketSpecialist` (`ask_ticket_specialist`, service `ticket-specialist`), which calls its one tool, `check_ticket(ticket_id)`, a plain GET on
 `ticket-status-service` (the service the app's status requests read): the SERVER span has a span link to the queue put of the ticket, reads the ticket store, and
@@ -194,7 +194,7 @@ queue, 4 ahead of you, about a minute", "ran into a problem and is being retried
 (a timeout is recovered like any tool timeout; the ticket state is not read then). The conversations are built first, then the queues are worked, then these turns are
 added to the conversations, so everything else in a conversation, and the random draws of the traffic, are as before (the turn draws from a random state of its own,
 seeded from the back-office source, and restores the traffic source afterwards). A conversation only gets one when its last turn is the confirm that issued its last
-ticket, it has fewer than 6 turns, and the turn starts before the customer's next conversation.
+ticket, it has fewer than 6 turns, and the turn fits (a minute, or 4 minutes if the customer abandons it) before the customer's next conversation.
 
 **Stories** (`beats.STORIES`, all replayable like the others): `payday-sweep-burst` (60 times the balance changes for 30 min and a slow program-limit check: the
 sweeps queue backs up to minutes and drains), `venue-slow-afternoon` (venue 15 times slower, 25 % timeouts, and card purchases that need selling securities

@@ -323,7 +323,7 @@ def state_at_fn(sim, rec):
     return at
 
 
-ASK_AFTER_CONFIRM, ASK_WHEN_WAITING = .35, .8   # chance that a customer asks the Concierge about the ticket they were just given (more when it is still not done)
+ASK_AFTER_CONFIRM, ASK_WHEN_WAITING = .5, .85   # chance that a customer asks the Concierge about the ticket they were just given (more when it is still not done)
 
 
 def status_turns(sim, convs):
@@ -340,7 +340,7 @@ def status_turns(sim, convs):
         rec = sim.tickets.get(conv["tickets"][-1]["id"])
         mine = sorted(by_cust[conv["cust"]["id"]], key=lambda x: x["turns"][0][0])
         later = [x["turns"][0][0] for x in mine if x["turns"][0][0] > conv["turns"][0][0]]
-        t_max = min([usable_end(sim.hi)] + [t - 5 * MIN for t in later])      # a turn lasts up to 4 minutes (a hang-up): it ends before the customer's next conversation
+        t_max = min([usable_end(sim.hi)] + [t - 5_000_000_000 for t in later])      # the turn ends before the customer's next conversation (5 s to spare)
         at = state_at_fn(sim, rec)
         look = conv["turns"][-1][1] + ms(30_000)
         p = ASK_WHEN_WAITING if at(look)[0] not in FINAL else ASK_AFTER_CONFIRM

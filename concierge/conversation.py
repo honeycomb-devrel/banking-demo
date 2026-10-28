@@ -88,13 +88,14 @@ def run_turn(conv, c, step, plan, o, t, day):
 def add_status_turn(conv, at, t_max):
     """The customer asks where the ticket they were just given stands (issue #43): one more turn at the end of the conversation, built after the back
     office has run, because the answer is what the back office did with the ticket at the moment the tool reads it. `at(t)` -> (state, info) is that
-    knowledge (backoffice.state_at_fn). Only a conversation that ends with the confirm that issued its last ticket gets one, and only if the turn
-    starts before t_max (the next conversation of the customer, or the end of the window). Returns the turn, or None."""
+    knowledge (backoffice.state_at_fn). Only a conversation that ends with the confirm that issued its last ticket gets one. t_max is the latest the turn may
+    end (the customer's next conversation, or the end of the window): a normal turn is over within a minute, so it needs that much room, and a turn that the
+    customer abandons (60-240 s) needs 4 minutes, otherwise it becomes a normal one. Returns the turn, or None."""
     if len(conv["turns"]) >= 6 or not conv["tickets"] or conv["tickets"][-1]["answer_at"] != conv["turns"][-1][1]:
         return None
     c, day = conv["cust"], fmt_utc(conv["turns"][0][0])[:10]
     t = conv["turns"][-1][1] + ms(min(90, max(5, ln(18, .7))) * 1000)
-    if t >= t_max:
+    if t + ms(60_000) > t_max:
         return None
     conv["status"] = {"ticket": conv["tickets"][-1], "at": at}
     # this turn draws from a random state of its own (seeded from BO), so nothing built before or after it moves
@@ -102,7 +103,10 @@ def add_status_turn(conv, at, t_max):
     try:
         R.seed(BO.getrandbits(64))
         plan = plan_for("check_ticket", c, conv, day)
-        return run_turn(conv, c, "check_ticket", plan, choose_outcome(plan, t, app_version(c, day), conv, False), t, day)
+        o = choose_outcome(plan, t, app_version(c, day), conv, False)
+        if o == "abandoned" and t + ms(250_000) > t_max:
+            o = "ok"
+        return run_turn(conv, c, "check_ticket", plan, o, t, day)
     finally:
         R.setstate(keep)
 
