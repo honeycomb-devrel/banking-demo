@@ -7,3 +7,5 @@ venv/
 .venv/
 .amp/portals/*
 .pytest_cache/
+exports/
+suite/
