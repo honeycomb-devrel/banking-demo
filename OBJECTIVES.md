@@ -142,6 +142,12 @@ refuses to add back-office traces to them. Either send new days only, or `env-re
 
 Done when: `python3 -m pytest` is green and a 24 h export passes `packer check`. Status: done; blocked-by #41 only for the customer spread (the 24 h defaults use 480 customers as a stop-gap).
 
+## O14. Financial Agents suite (issues #37, #38, #39)
+
+`python3 -m concierge.suite export DIR` writes the nine exports (one exclusive 1 h shape with all eight stories, eight 24 h single-story shapes), `python3 -m concierge.publish DIR OUT --takeout CHECKOUT` turns them into the bucket tree and `menu-items.fragment.yaml` (README, "Financial Agents suite").
+Done when: `python3 -m pytest` is green; every export passes R1-R15 with `app.story` on; takeout's `packer check` says `ready to upload` for all nine and `scripts/check-menu --files` accepts a menu with the fragment; exactly one shape is `exclusive`. Status: done. Open for the owner: the volumes picked
+(240 an hour, 1,000 a day), long stories as slices from their start, the bucket prefix, and the upload.
+
 ## Later / open questions
 
 - Clean up the legacy `legacy/card_auth_traffic*.py` scripts once the card-auth demo no longer needs them.
