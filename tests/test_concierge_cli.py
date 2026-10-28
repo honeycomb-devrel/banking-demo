@@ -7,6 +7,7 @@ import pytest
 from common import runlog
 from common.timeutil import MIN, fmt_utc, parse_utc
 from concierge import backfill, beats, cli
+from concierge.customers import MAX_CUSTOMERS
 
 PAST = ["--start", "2025-01-06T12:00Z", "--hours", "1", "--per-day", "100", "--max-age-days", "99999", "--no-stories"]   # the guards do not care about stories
 
@@ -154,9 +155,17 @@ def test_start_is_required():
 
 
 def test_more_customers_than_names_are_refused_before_anything_is_built(sent):
-    cli.main([*PAST, "--customers", "480", "--dry-run"])
-    with pytest.raises(SystemExit, match="480 different customer names"):
-        cli.main([*PAST, "--customers", "481", "--dry-run"])
+    top = MAX_CUSTOMERS
+    cli.main([*PAST, "--customers", str(top), "--dry-run"])
+    with pytest.raises(SystemExit, match=f"{top + 1} is more than the {top} different customer names"):
+        cli.main([*PAST, "--customers", str(top + 1), "--dry-run"])
+
+
+def test_customers_that_cannot_take_the_day_under_the_ceiling_are_refused(sent):
+    day = [*PAST, "--hours", "24", "--per-day", "100", "--customers", "20", "--dry-run"]   # about 100 conversations
+    cli.main([*day, "--max-per-customer", "50"])
+    with pytest.raises(SystemExit, match=r"do not fit 20 customers at 2 a day at most. Use at least \d+ customers"):
+        cli.main([*day, "--max-per-customer", "2"])
 
 
 def test_a_window_that_ends_less_than_an_hour_ago_is_refused(sent):
@@ -262,8 +271,8 @@ def test_the_runs_log_line_holds_every_option_that_made_the_data(sent, monkeypat
     cli.main([*PAST[:-1], "--seed", "5", "--customer-seed", "9", "--customers", "40", "--per-day", "75.5", "--story", "rate-limit-afternoon@2025-01-06T12:00Z", "--story", "market-sell-off@2025-01-06T12:30Z", "--story-seed", "8", "--runaway", "2-3"])
     cli.main(["--start", "2025-01-06T13:00Z", "--hours", "1", "--max-age-days", "99999", "--seed", "6", "--per-day", "50", "--story-seed", "9"])
     first, second = runs_log().splitlines()
-    assert first.endswith("seed=5 customer_seed=9 customers=40 per_day=75.5 story=rate-limit-afternoon@2025-01-06T12:00Z,market-sell-off@2025-01-06T12:30Z story_seed=8 runaway=2-3")
-    assert second.endswith("seed=6 customer_seed=6 customers=300 per_day=50 story=all story_seed=9 runaway=default")   # no --customer-seed: the pool follows the seed
+    assert first.endswith("seed=5 customer_seed=9 customers=40 max_per_customer=25 per_day=75.5 story=rate-limit-afternoon@2025-01-06T12:00Z,market-sell-off@2025-01-06T12:30Z story_seed=8 runaway=2-3")
+    assert second.endswith("seed=6 customer_seed=6 customers=300 max_per_customer=25 per_day=50 story=all story_seed=9 runaway=default")   # no --customer-seed: the pool follows the seed
     assert runlog.find_overlap("sim-a", parse_utc("2025-01-06T12:30Z"), parse_utc("2025-01-06T12:40Z")) == "2025-01-06T12:00:00Z..2025-01-06T13:00:00Z"
 
 

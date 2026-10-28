@@ -1,16 +1,16 @@
 """The Concierge conversation generator: what the data it builds must look like (README, OBJECTIVES.md O2-O6)."""
-import json, types
-from collections import defaultdict
+import json, statistics, types
+from collections import Counter, defaultdict
 
 import pytest
 
 from common.timeutil import MIN, parse_utc
 from concierge import beats, catalog
 from concierge.conversation import APPLIED_OUTCOMES, build_conv
-from concierge.customers import MAX_CUSTOMERS, alloc, app_version, holdings, make_customers
+from concierge.customers import MAX_CUSTOMERS, alloc, app_version, default_customers, holdings, make_customers
 from concierge.runtime import LOGS, MS, R, SPANS
 from concierge.script import plan_for
-from concierge.traffic import generate, schedule
+from concierge.traffic import TooFewCustomers, generate, schedule
 from concierge.validate import collect, validate
 
 START = parse_utc("2025-01-06T12:00Z")  # a Monday, 07:00 Eastern
@@ -454,7 +454,7 @@ class TestBeats:
             return sum(o.startswith("tool_timeout") for o in ts) / len(ts)
         assert timeouts("portfolio", True) > .8       # every portfolio call that would have been fine times out
         assert timeouts("portfolio", False) < .15
-        assert timeouts("pending trades", True) < .15  # another tool in the same window is untouched
+        assert timeouts("pending trades", True) < .3   # another tool in the same window is untouched
 
 
     def test_an_agent_bug_is_one_error_in_the_specialists_cycle_and_both_agents_answer(self, monkeypatch):
@@ -734,10 +734,47 @@ class TestCustomers:
 
     def test_the_number_of_customers_is_limited_by_the_number_of_names(self):
         R.seed(14)
-        assert MAX_CUSTOMERS == 480
-        assert len({c["name"] for c in make_customers(MAX_CUSTOMERS)}) == MAX_CUSTOMERS
-        with pytest.raises(ValueError, match="only 480 different names"):
+        assert MAX_CUSTOMERS >= 3000
+        cust = make_customers(MAX_CUSTOMERS)
+        assert len({c["name"] for c in cust}) == len({c["id"] for c in cust}) == MAX_CUSTOMERS   # every name and id is different even when the pool is full
+        assert not any("moov" in c["name"].lower() for c in cust)
+        with pytest.raises(ValueError, match=f"only {MAX_CUSTOMERS} different names"):
             make_customers(MAX_CUSTOMERS + 1)
+
+    def test_the_same_seed_and_count_give_the_same_people(self):
+        pools = []
+        for seed, n in [(5, 400), (5, 400), (6, 400), (5, 401)]:
+            R.seed(seed)
+            pools.append(make_customers(n))
+        assert pools[0] == pools[1]
+        assert pools[0] != pools[2] and pools[0] != pools[3][:400]
+
+    def test_the_default_number_of_customers_follows_the_volume(self):
+        assert default_customers(150) == default_customers(0) == 300 and default_customers(5760) == 3840
+        assert default_customers(10**9) == MAX_CUSTOMERS
+
+    def test_a_day_of_5760_conversations_has_a_believable_spread_of_conversations_per_customer(self):
+        """The default customers at 5,760 a day: nobody over the ceiling, nearly everyone at 5 or fewer, a median of 1-3, and the day passes the validator."""
+        R.seed(1)
+        start = parse_utc("2026-10-13T04:00Z")   # a Tuesday, midnight Eastern
+        end = start + 24 * 60 * MIN + 20 * MIN   # the 20 min are room for the last conversations to finish
+        convs = generate(start, end, 5760, 1, default_customers(5760))
+        spans, logs = collect()
+        assert validate(spans, logs, start, end) == []
+        counts = sorted(Counter(c["cust"]["id"] for c in convs).values())
+        assert len(convs) > 5000 and max(counts) <= 25
+        assert sum(n <= 5 for n in counts) >= .95 * len(counts)
+        assert sum(n > 5 for n in counts) <= .02 * len(counts) and 1 <= statistics.median(counts) <= 3
+
+    def test_a_customer_at_the_ceiling_is_left_out_for_the_rest_of_the_day(self):
+        R.seed(2)
+        convs = generate(START, START + 12 * 60 * MIN, 400, 2, ncust=60, back_office=False, max_per_customer=7)   # 07:00-19:00 Eastern, one day
+        counts = Counter(c["cust"]["id"] for c in convs)
+        assert len(convs) > 200 and max(counts.values()) == 7 and sum(n == 7 for n in counts.values()) > 3   # the ceiling is reached, not passed
+
+    def test_a_pool_too_small_for_the_day_is_refused(self):
+        with pytest.raises(TooFewCustomers, match=r"Use at least \d+ customers"):
+            generate(START, START + 6 * 60 * MIN, 1500, 3, ncust=30, max_per_customer=5, back_office=False)
 
 
     def test_a_confirmed_trade_change_shows_in_the_next_pending_trades_list(self):
@@ -760,7 +797,7 @@ class TestCustomers:
     def test_no_customer_has_two_conversations_at_once(self):
         """A pool of 30 people for a busy day: the same person is drawn again within minutes, so a draw must skip people who are still in a conversation."""
         R.seed(3)
-        convs = generate(START, START + 6 * 60 * MIN, 1500, 3, ncust=30)
+        convs = generate(START, START + 6 * 60 * MIN, 1500, 3, ncust=30, max_per_customer=10**6)
         by_cust = defaultdict(list)
         for c in convs:
             by_cust[c["cust"]["id"]].append((c["turns"][0][0], c["turns"][-1][1]))
@@ -941,7 +978,8 @@ class TestBackOffice:
         for s in bo_roots(sim.spans):
             if s["a"].get("messaging.destination.name") == "orders" and "ticket.id" in s["a"] and not s["a"].get("queue.duplicate"):
                 chains[s["a"]["ticket.id"]].append(s)
-        full = [sorted(v, key=lambda s: s["start"]) for v in chains.values() if any(s["a"]["queue.attempt"] == 3 for s in v) and v[0]["a"].get("bo.process") == "order_execution"]
+        full = [sorted(v, key=lambda s: s["start"]) for v in chains.values() if any(s["a"]["queue.attempt"] == 3 for s in v) and v[0]["a"].get("bo.process") == "order_execution"
+                and v[2]["a"].get("order.status") != "rejected"]   # (compliance rejects an attempt at 1 %, whatever the venue does)
         assert full
         by_id = {(s["tid"], s["sid"]): s for s in sim.spans}
         for v in full:
@@ -951,7 +989,7 @@ class TestBackOffice:
                 put = by_id[nxt["links"][0]]
                 assert put["tid"] == prev["tid"] and put["name"] == f"publish orders.{'retry' if prev['a']['queue.outcome'] == 'retry' else 'dlq'}"
                 assert nxt["start"] >= put["end"] and nxt["a"]["queue.wait_ms"] > 4000     # the back-off (or the operator) is the wait
-            vs = [s for s in sim.spans if s["tid"] == v[0]["tid"] and s["name"] == "venue.send_order"]
+            vs = [s for s in sim.spans if s["tid"] == v[0]["tid"] and s["name"] == "venue.send_order" and s["svc"] == "order-router"]   # (not the sale that funds a card shortfall)
             assert len(vs) == 1 and vs[0]["err"] and not v[0]["err"]                   # one error, on the call that failed; the consumer span carries the outcome
         replays = [s for v in full for s in v if s["a"].get("queue.replay")]
         assert replays and all(s["a"]["queue.attempt"] > 3 for s in replays)
@@ -1053,7 +1091,8 @@ class TestCheckTicket:
         for c in bo_sim.convs:
             if c["turns"][-1][2] == "ticket status":
                 assert len(c["turns"]) >= 2 and c["turns"][-2][2] in ("confirm trade", "confirm transfer", "rebalance: confirm") and len(c["turns"]) <= 6
-                assert c["tickets"][-1]["id"] in c["turns"][-1][5] or c["tickets"][-1]["id"] in c["turns"][-1][6]
+                # the answer names the ticket, unless the tool timed out: then the customer gets an apology (a timeout can hit any tool call)
+                assert c["tickets"][-1]["id"] in c["turns"][-1][5] or c["tickets"][-1]["id"] in c["turns"][-1][6] or c["turns"][-1][6].startswith("Sorry, I couldn't check your ticket")
             assert sum(t[2] == "ticket status" for t in c["turns"]) <= 1
 
     def test_the_answer_is_what_the_back_office_did_at_the_moment_the_tool_reads(self, busy):

@@ -9,9 +9,9 @@ from common.send import run_send, send_all
 from common.timeutil import MIN, fmt_utc, parse_utc
 from . import backoffice, beats, export, runtime
 from .catalog import AGENT_BUG_OUTCOME, CONTEXT_LIMIT_TOKENS, OVERFLOW_ERROR
-from .customers import MAX_CUSTOMERS
+from .customers import MAX_CUSTOMERS, default_customers
 from .runtime import LOGS, SPANS
-from .traffic import generate, hour_weights, usable_end
+from .traffic import MAX_PER_CUSTOMER, TooFewCustomers, generate, hour_weights, usable_end
 from .validate import collect, validate
 
 
@@ -106,7 +106,9 @@ def main(argv=None):
     ap.add_argument("--export", metavar="DIR", help="write the run as OTLP JSONL for the takeout-telemetry replayer into DIR (traces.jsonl, logs.jsonl, shapes.yaml) instead of sending it. "
                     "The files go into DIR/<shape name>/ (one directory per shape). Does not go with --env-name. The 1 h rule and runs.log windows do not apply: nothing is sent. "
                     "--hours is then the length of a pass: conversations start throughout it and the window is longer by the time they need to finish. With --dry-run nothing is written")
-    ap.add_argument("--customers", type=int, help="number of customers (default 300; 480, the most there are names for, in a showcase of 24 h or more, until the customer limit of issue #41 is raised)")
+    ap.add_argument("--customers", type=int, help=f"number of customers (default: one for every 1.5 conversations of --per-day, at least 300; at most {MAX_CUSTOMERS}, the number of different names)")
+    ap.add_argument("--max-per-customer", type=int, default=MAX_PER_CUSTOMER, help="most conversations one customer starts in a day, US Eastern (default %(default)s); "
+                    "a customer who is at the ceiling is left out for the rest of the day. The run is refused if the customers cannot take the day's conversations under it")
     ap.add_argument("--seed", type=int, help="random seed of the run (default: a fresh random one, printed and recorded in runs.log; pass it again to reproduce a run)")
     ap.add_argument("--customer-seed", type=int, help="seed for the customer pool (default: the run seed, so pass it to get the same people); keep it fixed to get the same people on every day")
     ap.add_argument("--story", action="append", metavar="NAME[@TIME]",
@@ -138,13 +140,13 @@ def main(argv=None):
     day = a.showcase and a.hours >= 24   # a showcase of a day or more is a day to replay
     a.daytime = day if a.daytime is None else a.daytime
     a.real_up_to_h = (7 if day else None) if a.real_up_to_h is None else a.real_up_to_h or None
-    a.customers = a.customers or (MAX_CUSTOMERS if day else 300)
     if a.showcase and a.daytime:
         a.per_day = a.per_day if a.per_day is not None else a.showcase_rate * 24   # the average hour of the day is the showcase rate
     elif a.showcase:
         a.per_day = a.showcase_rate / max(hour_weights())   # a flat showcase hour is as busy as the peak hour
     else:
         a.per_day = a.per_day if a.per_day is not None else 150
+    a.customers = a.customers or default_customers(a.per_day)
     if a.customers > MAX_CUSTOMERS:
         raise SystemExit(f"--customers {a.customers} is more than the {MAX_CUSTOMERS} different customer names. Use {MAX_CUSTOMERS} or fewer.")
     seed = a.seed if a.seed is not None else secrets.randbelow(10**9)
@@ -160,7 +162,7 @@ def main(argv=None):
             raise SystemExit("Never send simulated data to trading-system-app.")
         guards.check_overlap(env_name, [(start, endt)], a.dry_run)
     story_seed = a.story_seed if a.story_seed is not None else secrets.randbelow(10**9)
-    options = {"start": fmt_utc(start), "hours": a.hours, "per-day": a.per_day, "customers": a.customers, "showcase": a.showcase, "showcase-rate": a.showcase_rate,
+    options = {"start": fmt_utc(start), "hours": a.hours, "per-day": a.per_day, "customers": a.customers, "max-per-customer": a.max_per_customer, "showcase": a.showcase, "showcase-rate": a.showcase_rate,
                "daytime": a.daytime, "real-up-to-h": a.real_up_to_h, "story": a.story, "no-stories": a.no_stories, "runaway": a.runaway, "story-marker": a.story_marker}
     seeds = {"seed": seed, "customer-seed": seed if a.customer_seed is None else a.customer_seed, "story-seed": story_seed}
     # an export has one fixed build.id, the same for the same options and seeds (so the same seeds give the same bytes)
@@ -193,7 +195,10 @@ def main(argv=None):
         ap.error(f"{out_dir} already holds an export. Use another directory.")
     if a.runaway:
         beats.ACTIVE.append(beats.Beat("runaway valuation trial", start, endt, runaway=tuple(int(x) for x in a.runaway.split("-"))))
-    convs = generate(start, endt, a.per_day, seed, a.customers, pool_seed=a.customer_seed, showcase=a.showcase, daytime=a.daytime)
+    try:
+        convs = generate(start, endt, a.per_day, seed, a.customers, pool_seed=a.customer_seed, showcase=a.showcase, daytime=a.daytime, max_per_customer=a.max_per_customer)
+    except TooFewCustomers as e:
+        raise SystemExit(str(e))
     spans, logs = collect()
     errs = validate(spans, logs, start, endt)
     report(convs, spans, start, endt)
@@ -217,14 +222,14 @@ def main(argv=None):
             print(f"  {name}: {r['bytes'][sig] / 1e6:.1f} MB, longest line {r['longest'][sig]:,} bytes (wc -L; limit {export.MAX_LINE_BYTES:,})")
         if not a.dry_run:
             runlog.log_run("export", f"dir={out_dir} build_id={runtime.BUILD_ID} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)} "
-                           f"seed={seed} customer_seed={seeds['customer-seed']} customers={a.customers} per_day={a.per_day:g} story_seed={story_seed} "
+                           f"seed={seed} customer_seed={seeds['customer-seed']} customers={a.customers} max_per_customer={a.max_per_customer} per_day={a.per_day:g} story_seed={story_seed} "
                            f"story={','.join(played) or 'none'} daytime={a.daytime} real_up_to_h={a.real_up_to_h or 'off'} story_marker={a.story_marker} runaway={a.runaway or 'default'}")
         return len(convs), len(spans), len(LOGS.get_finished_logs()), sum("runaway" in c for c in convs)
     if a.dry_run:
         return len(convs), len(spans), len(LOGS.get_finished_logs()), sum("runaway" in c for c in convs)
     n_logs = len(LOGS.get_finished_logs())
     summary = (f"build_id={runtime.BUILD_ID} env={env_name} conversations={len(convs)} spans={len(spans)} window={fmt_utc(start)}..{fmt_utc(endt)} "
-               f"seed={seed} customer_seed={seed if a.customer_seed is None else a.customer_seed} customers={a.customers} per_day={a.per_day:g} "
+               f"seed={seed} customer_seed={seed if a.customer_seed is None else a.customer_seed} customers={a.customers} max_per_customer={a.max_per_customer} per_day={a.per_day:g} "
                f"story={'showcase' if a.showcase else 'none' if a.no_stories else 'all' if a.story is None else ','.join(a.story)} story_seed={story_seed} runaway={a.runaway or 'default'}")
     run_send("concierge-sim", summary, lambda: send(key))
     return len(convs), len(spans), n_logs, sum("runaway" in c for c in convs)
