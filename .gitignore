@@ -8,3 +8,4 @@ venv/
 .amp/portals/*
 .pytest_cache/
 exports/
+.idea/
