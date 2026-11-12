@@ -30,7 +30,7 @@ server {
         proxy_send_timeout 120s;
     }
 
-    # Browser telemetry: /otlp/v1/traces -> ${OTLP_UPSTREAM}/v1/traces
+    # Browser telemetry: /otlp/v1/traces and /otlp/v1/logs -> ${OTLP_UPSTREAM}/v1/...
     location /otlp/ {
         proxy_pass ${OTLP_UPSTREAM}/;
         proxy_http_version 1.1;

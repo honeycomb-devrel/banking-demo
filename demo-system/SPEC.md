@@ -116,7 +116,7 @@ The load generator signs in as the hidden operations person `SYS-loadgen` (not i
 
 ## 4. Telemetry conventions
 
-- Every service sends OTLP over HTTP to the collector (`OTEL_EXPORTER_OTLP_ENDPOINT`); the collector sends to Honeycomb. The browser sends OTLP/HTTP JSON to `/otlp/v1/traces` (same origin) and propagates W3C `traceparent` on `/api` calls, so one trace runs from the click to the database.
+- Every service sends OTLP over HTTP to the collector (`OTEL_EXPORTER_OTLP_ENDPOINT`); the collector sends to Honeycomb. The browser sends OTLP/HTTP JSON to `/otlp/v1/traces` and `/otlp/v1/logs` (same origin) and propagates W3C `traceparent` on `/api` calls, so one trace runs from the click to the database.
 - Browser resource: `service.name` `concierge-web`. Put `app.customer.id` (or `app.staff.id`), `app.persona.role` and `session.id` on every browser span. The span of a chat send is named `POST /api/chat` like the others, with `app.chat.chip` true or false.
 - Agent spans follow the simulator in `concierge/`: `invoke_agent <Agent>`, `execute_event_loop_cycle`, `chat <model>`, `execute_tool <tool>`, with `gen_ai.*` attributes; `gen_ai.conversation.id` only on agent, cycle, model and tool spans. Evaluation results are log records named `gen_ai.evaluation.result` and never set `gen_ai.operation.name`.
 - Queue spans: `publish <queue>` (PRODUCER) and `process <queue>` (CONSUMER, a new trace linked to the producer) with `messaging.*`, `queue.*` and `ticket.id`.
