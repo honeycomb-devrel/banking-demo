@@ -1,0 +1,13 @@
+# Load generator
+
+Random chats, trades, transfers and balance events for FakeCo Securities, through the public API only (SPEC section 3). Run it with `python -m fakeco.loadgen`; it runs for ever.
+
+Every 5 seconds it reads `GET /api/ops/loadgen` (as the hidden operations person `SYS-loadgen`) and obeys `enabled`, `conversations_per_minute`, `transactions_per_minute`, `auto_stories` and `surge`. Every 15 seconds it posts its counts to `POST /api/ops/loadgen/stats` (also when they are all zero: the post tells the API that the load generator is alive).
+
+Settings from the environment: `FAKECO_API_URL` (default: the `concierge-api` Service), `LOADGEN_MAX_CONCURRENT_CONVERSATIONS` (30), `LOADGEN_SEED` (unset: random).
+
+- `conversation.py`: what a customer says at each step of a flow, chosen from the cards of the answer before it (trade ids, chips, ticket ids).
+- `transactions.py`: trades, transfers and balance events.
+- `runner.py`: the settings, the Poisson arrivals, stories, runs and the stats report. `api.py`: sign-in and calls. `util.py`: clock, counters, spans.
+
+Tests: `python -m pytest tests/test_loadgen.py` (a fake API in `tests/fake_api.py`, time sped up, no network).
