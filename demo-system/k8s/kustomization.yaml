@@ -1,0 +1,12 @@
+# kubectl apply -k demo-system/k8s
+# The Secret `honeycomb` is not here on purpose: scripts/set-honeycomb-keys.sh makes it, and an apply must never overwrite it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fakeco
+resources:
+  - config.yaml
+  - postgres.yaml
+  - collector.yaml
+  - services.generated.yaml
+  - jobs.yaml
+  - web.yaml

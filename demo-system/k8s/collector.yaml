@@ -1,0 +1,114 @@
+# Every service and the browser (through the web pod's /otlp path) send OTLP/HTTP here; the collector sends it on to Honeycomb.
+# The Secret `honeycomb` (scripts/set-honeycomb-keys.sh) picks the configuration: `honeycomb` with an ingest key, `no-key` without one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+data:
+  honeycomb.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 200
+        spike_limit_mib: 50
+      batch:
+        timeout: 2s
+    exporters:
+      otlphttp/honeycomb:
+        endpoint: ${env:HONEYCOMB_API_URL}
+        headers:
+          x-honeycomb-team: ${env:HONEYCOMB_INGEST_KEY}
+      # Honeycomb puts metrics in the dataset this header names (traces and logs go to a dataset per service.name)
+      otlphttp/honeycomb-metrics:
+        endpoint: ${env:HONEYCOMB_API_URL}
+        headers:
+          x-honeycomb-team: ${env:HONEYCOMB_INGEST_KEY}
+          x-honeycomb-dataset: fakeco-metrics
+    service:
+      telemetry:
+        logs:
+          level: warn
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/honeycomb]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/honeycomb]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/honeycomb-metrics]
+  no-key.yaml: |
+    # No ingest key yet: take the telemetry and count it in the collector's log, so that the services run the same way.
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+    processors:
+      batch:
+        timeout: 10s
+    exporters:
+      debug:
+        verbosity: basic
+        sampling_initial: 2
+        sampling_thereafter: 200
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [debug]
+        logs:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [debug]
+        metrics:
+          receivers: [otlp]
+          processors: [batch]
+          exporters: [debug]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  labels: {app: otel-collector}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: otel-collector}
+  template:
+    metadata:
+      labels: {app: otel-collector}
+    spec:
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector:0.165.0
+          args: ["--config=/conf/$(COLLECTOR_CONFIG).yaml"]
+          envFrom:
+            - secretRef: {name: honeycomb}
+          ports: [{containerPort: 4318}]
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 300Mi}
+          volumeMounts:
+            - {name: conf, mountPath: /conf}
+      volumes:
+        - name: conf
+          configMap: {name: otel-collector}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+spec:
+  selector: {app: otel-collector}
+  ports: [{port: 4318, targetPort: 4318}]

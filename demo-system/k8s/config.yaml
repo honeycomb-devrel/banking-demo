@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fakeco
+---
+# Settings every Python pod gets. Nothing secret is here: the Honeycomb keys are in the Secret `honeycomb` (scripts/set-honeycomb-keys.sh).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fakeco
+data:
+  DATABASE_URL: postgresql://fakeco:fakeco@postgres:5432/fakeco
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  FAKECO_ENV: demo
+  # 1 is the speed of a real model call (seconds per answer). Lower it, for example 0.3, for quicker chats.
+  FAKECO_MODEL_SPEED: "1"
