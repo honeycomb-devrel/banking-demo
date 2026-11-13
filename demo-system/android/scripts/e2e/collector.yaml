@@ -1,0 +1,35 @@
+# Local collector for the Android end-to-end check: OTLP/HTTP in, one JSON file per signal out (one OTLP/JSON
+# export request per line, so `jq -c '.resourceSpans[]'` reads it). Nothing goes to Honeycomb.
+# E2E_DIR is set by stack.sh.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+processors:
+  batch:
+    timeout: 1s
+exporters:
+  file/traces:
+    path: ${env:E2E_DIR}/out/traces.json
+  file/logs:
+    path: ${env:E2E_DIR}/out/logs.json
+  file/metrics:
+    path: ${env:E2E_DIR}/out/metrics.json
+service:
+  telemetry:
+    logs:
+      level: info
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/traces]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/logs]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/metrics]
