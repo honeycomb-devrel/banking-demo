@@ -1,5 +1,5 @@
 # The seed job fills the database once (it does nothing when the database is already seeded). The services wait for it.
-# The load generator is a Deployment; operations turns it on and off in the web app, or scale it to 0 to stop it completely.
+# The load generators are Deployments; operations turns them on and off in the web app, or scale them to 0 to stop them completely.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -48,3 +48,39 @@ spec:
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {memory: 300Mi}
+---
+# The browser load generator: headless Chromium, Firefox and WebKit that use the web app through the web Service, so the
+# browser's own telemetry (fetch spans, navigation timing, clicks, web vitals) reaches the collector through nginx's /otlp.
+# It obeys the same on/off switch as loadgen; scale it to 0 to stop it completely. Each visit at a time is one browser: about 0.15 CPU and 450 MB.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: browser-loadgen
+  labels: {app: browser-loadgen}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: browser-loadgen}
+  template:
+    metadata:
+      labels: {app: browser-loadgen}
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: browser-loadgen
+          image: fakeco-browser-loadgen:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: WEB_URL, value: "http://web:8080"}
+            - {name: BROWSER_SESSIONS, value: "2"}
+            - {name: BROWSER_MIX, value: "chromium:2,firefox:1,webkit:1"}
+            - {name: BROWSER_MOBILE_SHARE, value: "0.4"}
+          volumeMounts:
+            - {name: dshm, mountPath: /dev/shm}
+          resources:
+            requests: {cpu: 300m, memory: 768Mi}
+            limits: {memory: 2Gi}
+      volumes:
+        # browsers need more shared memory than the container default of 64 MB
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}

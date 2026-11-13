@@ -59,7 +59,8 @@ const staff = [
   { id: "OPS-mia", role: "operations", name: "Mia Rossi", email: "mia@fakeco.example", note: "Operations" },
   { id: "CMP-lee", role: "compliance", name: "Lee Abara", email: "lee@fakeco.example", note: "Compliance" },
 ];
-const people = new Map([...customers, ...staff].map((p) => [p.id, p]));
+// The load generators sign in as SYS-loadgen; like the real API, it is not in GET /api/personas.
+const people = new Map([...customers, ...staff, { id: "SYS-loadgen", role: "operations", name: "Load generator", email: "loadgen@fakeco.example", note: "" }].map((p) => [p.id, p]));
 const isWhale = (c) => Number(c.id.slice(4)) >= 58;
 const personOut = (p, withAccount = false) => {
   const { account_id, ...rest } = p;
@@ -976,6 +977,11 @@ route("PUT", "/api/ops/loadgen", O, ({ body }) => {
   for (const k of ["enabled", "auto_stories"]) if (k in body) need(typeof body[k] === "boolean", `${k} must be true or false.`);
   for (const k of ["enabled", "conversations_per_minute", "transactions_per_minute", "auto_stories"]) if (k in body) loadgen[k] = body[k];
   return loadgen;
+});
+route("POST", "/api/ops/loadgen/stats", O, ({ body }) => {
+  for (const k of ["conversations", "turns", "transactions", "errors"]) if (Number.isInteger(body?.[k]) && body[k] >= 0) loadgen.stats[k] += body[k];
+  loadgen.stats.last_seen_at = now();
+  return { ok: true };
 });
 route("GET", "/api/ops/runs", O, () => runs.slice(0, 20));
 route("POST", "/api/ops/runs", O, ({ user, body }) => {

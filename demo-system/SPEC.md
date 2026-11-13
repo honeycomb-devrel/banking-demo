@@ -11,7 +11,7 @@ This file is the contract between the parts. The public HTTP API in section 3 is
 - Agents (one Deployment each): `concierge-orchestrator` (the Concierge) and `portfolio-specialist`, `trades-specialist`, `transfers-specialist`, `rebalance-specialist`, `ticket-specialist`. The model is a deterministic scripted model by default, so no provider key is needed.
 - Tool backends: `portfolio-service`, `trades-service`, `transfers-service`, `ticket-status-service`.
 - Back office: `order-router`, `ledger-service`, `compliance-service`, `venue-gateway`, `fraud-service`, `ach-gateway`, `sweep-service`, `wallet-balance-service`, `settlement-service`, `notification-service`, `market-data-service`.
-- `postgres` (state and the message queues), `otel-collector` (sends everything to Honeycomb), `loadgen` (random chats and transactions).
+- `postgres` (state and the message queues), `otel-collector` (sends everything to Honeycomb), `loadgen` (random chats and transactions), `browser-loadgen` (headless browsers that use `web` like account holders).
 
 ## 2. People
 
