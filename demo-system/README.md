@@ -54,7 +54,8 @@ demo-system/scripts/set-honeycomb-keys.sh --from-file keys.env    # the same two
 demo-system/scripts/set-honeycomb-keys.sh --clear                 # stop sending
 ```
 
-- The ingest key is required. It sends traces, logs and metrics.
+- The ingest key is required. It sends traces, logs and metrics. The metrics are the CPU, memory, restarts and readiness of the pods and
+  containers in `fakeco`, which the collector and its node agent read from Kubernetes (`k8s/collector.yaml`); the services send no metrics.
 - The configuration key is optional and needs the "Manage Markers" permission. `concierge-api` uses it for the "View trace" links in the chat and for a marker when a story starts.
 - The script asks Honeycomb which environment each key belongs to, prints that name, and refuses `trading-system-app` and two keys from different environments. It never prints a key.
 - On the Box, kubectl is `sudo k3s kubectl`: run the script there with `KUBECTL="sudo k3s kubectl"`.
