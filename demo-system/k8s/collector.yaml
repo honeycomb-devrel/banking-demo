@@ -1,5 +1,8 @@
-# Every service and the browser (through the web pod's /otlp path) send OTLP/HTTP here; the collector sends it on to Honeycomb.
-# The Secret `honeycomb` (scripts/set-honeycomb-keys.sh) picks the configuration: `honeycomb` with an ingest key, `no-key` without one.
+# Every service and the browser (through the web pod's /otlp path) send OTLP/HTTP to the `otel-collector` Deployment; it sends everything on
+# to Honeycomb. The metrics are Kubernetes metrics of the pods and containers in namespace fakeco: the `otel-node-agent` DaemonSet reads CPU,
+# memory, network and filesystem use from the kubelet on its node, and the collector reads restarts, readiness, phases, replicas, requests
+# and limits from the Kubernetes API. The services send no metrics of their own: their traces already have every request.
+# The Secret `honeycomb` (scripts/set-honeycomb-keys.sh) picks the collector's configuration: `honeycomb` with an ingest key, `no-key` without one.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,20 +14,44 @@ data:
         protocols:
           http:
             endpoint: 0.0.0.0:4318
+      k8s_cluster:
+        collection_interval: 30s
+        namespaces: [fakeco]
+        metrics:
+          k8s.container.status.reason: {enabled: true}   # OOMKilled, CrashLoopBackOff, ImagePullBackOff, ...
+          k8s.pod.status_reason: {enabled: true}
+        resource_attributes:
+          k8s.container.status.last_terminated_reason: {enabled: true}
     processors:
       memory_limiter:
         check_interval: 1s
         limit_mib: 200
         spike_limit_mib: 50
+      # k8s_cluster names the pod but not its Deployment; the agent's metrics have it already
+      k8s_attributes:
+        auth_type: serviceAccount
+        filter:
+          namespace: fakeco
+        pod_association:
+          - sources: [{from: resource_attribute, name: k8s.pod.uid}]
+        extract:
+          metadata: [k8s.deployment.name, k8s.daemonset.name, k8s.job.name]
+      # the Kubernetes metrics have no service.name; every Deployment has the name of its service
+      transform/service-name:
+        error_mode: ignore
+        metric_statements:
+          - context: resource
+            statements:
+              - set(resource.attributes["service.name"], resource.attributes["k8s.deployment.name"]) where resource.attributes["service.name"] == nil and resource.attributes["k8s.deployment.name"] != nil
       batch:
         timeout: 2s
     exporters:
-      otlphttp/honeycomb:
+      otlp_http/honeycomb:
         endpoint: ${env:HONEYCOMB_API_URL}
         headers:
           x-honeycomb-team: ${env:HONEYCOMB_INGEST_KEY}
       # Honeycomb puts metrics in the dataset this header names (traces and logs go to a dataset per service.name)
-      otlphttp/honeycomb-metrics:
+      otlp_http/honeycomb-metrics:
         endpoint: ${env:HONEYCOMB_API_URL}
         headers:
           x-honeycomb-team: ${env:HONEYCOMB_INGEST_KEY}
@@ -37,15 +64,15 @@ data:
         traces:
           receivers: [otlp]
           processors: [memory_limiter, batch]
-          exporters: [otlphttp/honeycomb]
+          exporters: [otlp_http/honeycomb]
         logs:
           receivers: [otlp]
           processors: [memory_limiter, batch]
-          exporters: [otlphttp/honeycomb]
+          exporters: [otlp_http/honeycomb]
         metrics:
-          receivers: [otlp]
-          processors: [memory_limiter, batch]
-          exporters: [otlphttp/honeycomb-metrics]
+          receivers: [otlp, k8s_cluster]
+          processors: [memory_limiter, k8s_attributes, transform/service-name, batch]
+          exporters: [otlp_http/honeycomb-metrics]
   no-key.yaml: |
     # No ingest key yet: take the telemetry and count it in the collector's log, so that the services run the same way.
     receivers:
@@ -53,6 +80,9 @@ data:
         protocols:
           http:
             endpoint: 0.0.0.0:4318
+      k8s_cluster:
+        collection_interval: 30s
+        namespaces: [fakeco]
     processors:
       batch:
         timeout: 10s
@@ -72,9 +102,95 @@ data:
           processors: [batch]
           exporters: [debug]
         metrics:
-          receivers: [otlp]
+          receivers: [otlp, k8s_cluster]
           processors: [batch]
           exporters: [debug]
+  agent.yaml: |
+    # The node agent: the kubelet's numbers for the fakeco pods on this node, and the node itself, sent to the collector.
+    receivers:
+      kubelet_stats:
+        collection_interval: 30s
+        auth_type: serviceAccount
+        # The kubelet's certificate must be signed by the cluster CA (k3s does that). Where it is self-signed, add insecure_skip_verify: true.
+        endpoint: https://${env:K8S_NODE_IP}:10250
+        metric_groups: [node, pod, container]
+        metrics:
+          k8s.container.memory_limit_utilization: {enabled: true}   # 1.0 is the OOM kill
+          k8s.pod.memory_limit_utilization: {enabled: true}
+          k8s.container.cpu_request_utilization: {enabled: true}    # the pods have CPU requests and no CPU limits
+          k8s.pod.cpu_request_utilization: {enabled: true}
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 100
+        spike_limit_mib: 25
+      # the node also runs pods of other namespaces; node metrics have no namespace and stay
+      filter/fakeco:
+        error_mode: ignore
+        metrics:
+          metric:
+            - resource.attributes["k8s.namespace.name"] != nil and resource.attributes["k8s.namespace.name"] != "fakeco"
+      k8s_attributes:
+        auth_type: serviceAccount
+        filter:
+          node_from_env_var: K8S_NODE_NAME
+          namespace: fakeco
+        pod_association:
+          - sources: [{from: resource_attribute, name: k8s.pod.uid}]
+        extract:
+          metadata: [k8s.deployment.name, k8s.daemonset.name, k8s.job.name]
+      batch:
+        timeout: 5s
+    exporters:
+      otlp_http:
+        endpoint: http://otel-collector:4318
+    service:
+      telemetry:
+        logs:
+          level: warn
+      pipelines:
+        metrics:
+          receivers: [kubelet_stats]
+          processors: [memory_limiter, filter/fakeco, k8s_attributes, batch]
+          exporters: [otlp_http]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector
+---
+# Read access for the kubelet stats (agent), pod metadata (agent) and cluster state (collector). Cluster-wide because nodes are.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fakeco-otel-collector
+rules:
+  - apiGroups: [""]
+    resources: [nodes/stats, nodes/pods]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [events, namespaces, persistentvolumeclaims, pods, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fakeco-otel-collector
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fakeco-otel-collector}
+subjects:
+  - {kind: ServiceAccount, name: otel-collector, namespace: fakeco}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -82,16 +198,17 @@ metadata:
   name: otel-collector
   labels: {app: otel-collector}
 spec:
-  replicas: 1
+  replicas: 1   # one: k8s_cluster would report every number twice with two
   selector:
     matchLabels: {app: otel-collector}
   template:
     metadata:
       labels: {app: otel-collector}
     spec:
+      serviceAccountName: otel-collector
       containers:
         - name: collector
-          image: otel/opentelemetry-collector:0.165.0
+          image: otel/opentelemetry-collector-k8s:0.165.0
           args: ["--config=/conf/$(COLLECTOR_CONFIG).yaml"]
           envFrom:
             - secretRef: {name: honeycomb}
@@ -99,6 +216,37 @@ spec:
           resources:
             requests: {cpu: 20m, memory: 64Mi}
             limits: {memory: 300Mi}
+          volumeMounts:
+            - {name: conf, mountPath: /conf}
+      volumes:
+        - name: conf
+          configMap: {name: otel-collector}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-node-agent
+  labels: {app: otel-node-agent}
+spec:
+  selector:
+    matchLabels: {app: otel-node-agent}
+  template:
+    metadata:
+      labels: {app: otel-node-agent}
+    spec:
+      serviceAccountName: otel-collector
+      containers:
+        - name: agent
+          image: otel/opentelemetry-collector-k8s:0.165.0
+          args: ["--config=/conf/agent.yaml"]
+          env:
+            - name: K8S_NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: K8S_NODE_IP
+              valueFrom: {fieldRef: {fieldPath: status.hostIP}}
+          resources:
+            requests: {cpu: 10m, memory: 48Mi}
+            limits: {memory: 150Mi}
           volumeMounts:
             - {name: conf, mountPath: /conf}
       volumes:
