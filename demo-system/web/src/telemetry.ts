@@ -6,6 +6,7 @@
 // app works the same.
 import type { Context } from "@opentelemetry/api";
 import { startBrowserSdk } from "@opentelemetry/browser-sdk";
+import { browserDetector } from "@opentelemetry/browser-sdk/browser-detector";
 import { ErrorsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/errors";
 import { FetchInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/fetch";
 import { NavigationInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/navigation";
@@ -88,6 +89,8 @@ export function startTelemetry(config: AppConfig) {
       serviceName: config.service_name || "concierge-web",
       serviceVersion: config.version,
       resourceAttributes: {
+        // browser.language, user_agent.original, and (Chromium only) browser.brands, browser.platform, browser.mobile
+        ...browserDetector.detect().attributes,
         "service.namespace": "fakeco-securities",
         "deployment.environment.name": config.environment,
       },
