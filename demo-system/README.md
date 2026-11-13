@@ -15,6 +15,7 @@ It makes the same telemetry as the generators in this repository (`concierge/`),
 | `services/fakeco/model.py` | The simulated model call (tokens, latency, 429, context window). See "Model cost". |
 | `services/fakeco/loadgen/` | The load generator (`README.md` there lists its settings). |
 | `web/` | The React app and its nginx image (`README.md` there lists routes and decisions). |
+| `android/` | The native Android app (sign-in, customer home, Concierge chat, staff overviews) with the OpenTelemetry Android agent; it uses the web pod's `/api` and `/otlp`. `README.md` there lists the telemetry. |
 | `k8s/` | Manifests for namespace `fakeco`. `services.generated.yaml` is written by `scripts/render_services.py`. |
 | `scripts/` | Build, deploy, keys and local run. |
 

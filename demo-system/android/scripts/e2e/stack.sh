@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ANDROID_DIR=$(cd "$HERE/../.." && pwd)
 SERVICES_DIR=$(cd "$ANDROID_DIR/../services" && pwd)
 export E2E_DIR=${E2E_DIR:-$HOME/fakeco-e2e}
-PG_BIN=${PG_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}
+PG_BIN=${PG_BIN:-$( (ls -d /usr/lib/postgresql/*/bin 2>/dev/null || true) | sort -V | tail -1)}
 OTELCOL_VERSION=0.165.0
 OTELCOL=$E2E_DIR/bin/otelcol-contrib
 APK=$ANDROID_DIR/app/build/outputs/apk/debug/app-debug.apk
@@ -43,7 +43,11 @@ setup)
   [ -n "$PG_BIN" ] || need+=(postgresql)
   [ -x /usr/sbin/nginx ] || need+=(nginx-light)
   command -v jq >/dev/null || need+=(jq)
-  if [ ${#need[@]} -gt 0 ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null; fi
+  if [ ${#need[@]} -gt 0 ]; then
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null
+  fi
+  PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
   if [ ! -x "$OTELCOL" ]; then
     curl -sSLf "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$OTELCOL_VERSION/otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz" \
       | tar -xz -C "$E2E_DIR/bin" otelcol-contrib
