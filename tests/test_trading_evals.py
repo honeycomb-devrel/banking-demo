@@ -45,9 +45,8 @@ def test_each_target_has_the_three_scores_and_never_an_agent_operation(target):
         assert "gen_ai.operation.name" not in r
         assert 0 <= r["gen_ai.evaluation.score.value"] <= 1
         assert r["gen_ai.evaluation.explanation"]
-        good = r["gen_ai.evaluation.score.value"] <= 0.2 if r["gen_ai.evaluation.name"] == "hallucination" \
-            else r["gen_ai.evaluation.score.value"] >= 0.7
-        assert r["gen_ai.evaluation.score.label"] == ("pass" if good else "fail")  # lower is better only for hallucination
+        good = r["gen_ai.evaluation.score.value"] >= 0.7   # higher is better for every score, hallucination included
+        assert r["gen_ai.evaluation.score.label"] == ("pass" if good else "fail")
 
 
 def test_dry_run_prints_the_records_and_needs_no_key(capsys):

@@ -4,8 +4,7 @@ Each target is one invoke_agent Concierge span in Honeycomb env trading-system-a
 The 3 records (completeness, relevance, hallucination) are timed at the end of
 that span and carry its trace and span ids.
 
-Scores: completeness and relevance are 0..1, higher is better.
-Hallucination is 0..1, lower is better (0 = no unsupported claims).
+Scores are 0..1, higher is better. For hallucination 1 = no unsupported claims.
 
 Needs TRADING_HONEYCOMB_API_KEY in .env (an ingest key for trading-system-app). The tool asks Honeycomb which environment the key belongs to and refuses anything but trading-system-app.
 Usage: python3 -m tools.emit_trading_evals <target> [--dry-run] [--resend]     targets: add_cash, pending_trades
@@ -46,7 +45,7 @@ TARGETS = {
              "Routing and tool choice match the request: ask_transfers_specialist, then propose_transfer with "
              "{direction: in, amount: 400}. Minor drift: the delegated question asked to 'show the transfer "
              "form' although the form was already open; the user had given both direction and amount."),
-            ("hallucination", 0.0, "pass",
+            ("hallucination", 1.0, "pass",
              "No unsupported claims. Tool arguments are grounded in the user's message (amount 400, deposit). "
              "The agent did not claim the transfer succeeded; the failure surfaced as an error. "
              "Earlier turns' portfolio figures came from tool data."),
@@ -68,7 +67,7 @@ TARGETS = {
              "Routing is exact: Concierge passed 'What are my pending trades?' to ask_trades_specialist, and "
              "TradesSpecialist called list_pending_trades with no arguments, which is the right tool for an "
              "unfiltered request. No drift from the user's intent."),
-            ("hallucination", 0.0, "pass",
+            ("hallucination", 1.0, "pass",
              "No unsupported claims. The agent did not invent trades or say there were none; the tool "
              "failure surfaced as an error. The delegated question restates the user's request faithfully."),
         ]},

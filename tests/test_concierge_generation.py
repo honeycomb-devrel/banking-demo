@@ -487,7 +487,7 @@ class TestBeats:
             assert not next(s for s in ss if s["pid"] is None)["err"] and turn[6]
             conc = next(s for s in ss if s["name"] == "invoke_agent Concierge")
             sc = scores[(tid, conc["sid"])]
-            assert sc["completeness"] <= .2 and sc["hallucination"] == 0
+            assert sc["completeness"] <= .2 and sc["hallucination"] == 1
 
     def test_a_run_without_a_story_never_has_an_agent_bug(self):
         assert "agent_bug" not in {o for o, _ in catalog.OUTCOMES}

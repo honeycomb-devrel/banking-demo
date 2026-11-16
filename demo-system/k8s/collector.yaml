@@ -2,7 +2,8 @@
 # to Honeycomb. The metrics are Kubernetes metrics of the pods and containers in namespace fakeco: the `otel-node-agent` DaemonSet reads CPU,
 # memory, network and filesystem use from the kubelet on its node, and the collector reads restarts, readiness, phases, replicas, requests
 # and limits from the Kubernetes API. The services send no metrics of their own: their traces already have every request.
-# The Secret `honeycomb` (scripts/set-honeycomb-keys.sh) picks the collector's configuration: `honeycomb` with an ingest key, `no-key` without one.
+# The Secret `honeycomb` (scripts/set-honeycomb-keys.sh) picks the collector's configuration: `honeycomb` with an ingest key, `no-key` without one,
+# `honeycomb-dogfood` with an ingest key and a Honeycomb US Dogfood key (the same telemetry to both).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -73,6 +74,82 @@ data:
           receivers: [otlp, k8s_cluster]
           processors: [memory_limiter, k8s_attributes, transform/service-name, batch]
           exporters: [otlp_http/honeycomb-metrics]
+  honeycomb-dogfood.yaml: |
+    # honeycomb.yaml plus a copy of everything to Honeycomb US Dogfood (HONEYCOMB_DOGFOOD_INGEST_KEY). Keep the two in step.
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+      k8s_cluster:
+        collection_interval: 30s
+        namespaces: [fakeco]
+        metrics:
+          k8s.container.status.reason: {enabled: true}   # OOMKilled, CrashLoopBackOff, ImagePullBackOff, ...
+          k8s.pod.status_reason: {enabled: true}
+        resource_attributes:
+          k8s.container.status.last_terminated_reason: {enabled: true}
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 200
+        spike_limit_mib: 50
+      # k8s_cluster names the pod but not its Deployment; the agent's metrics have it already
+      k8s_attributes:
+        auth_type: serviceAccount
+        filter:
+          namespace: fakeco
+        pod_association:
+          - sources: [{from: resource_attribute, name: k8s.pod.uid}]
+        extract:
+          metadata: [k8s.deployment.name, k8s.daemonset.name, k8s.job.name]
+      # the Kubernetes metrics have no service.name; every Deployment has the name of its service
+      transform/service-name:
+        error_mode: ignore
+        metric_statements:
+          - context: resource
+            statements:
+              - set(resource.attributes["service.name"], resource.attributes["k8s.deployment.name"]) where resource.attributes["service.name"] == nil and resource.attributes["k8s.deployment.name"] != nil
+      batch:
+        timeout: 2s
+    exporters:
+      otlp_http/honeycomb:
+        endpoint: ${env:HONEYCOMB_API_URL}
+        headers:
+          x-honeycomb-team: ${env:HONEYCOMB_INGEST_KEY}
+      # Honeycomb puts metrics in the dataset this header names (traces and logs go to a dataset per service.name)
+      otlp_http/honeycomb-metrics:
+        endpoint: ${env:HONEYCOMB_API_URL}
+        headers:
+          x-honeycomb-team: ${env:HONEYCOMB_INGEST_KEY}
+          x-honeycomb-dataset: fakeco-metrics
+      # each exporter has its own queue: when Dogfood is slow or down, the first destination still gets everything
+      otlp_http/dogfood:
+        endpoint: https://api-dogfood.honeycomb.io
+        headers:
+          x-honeycomb-team: ${env:HONEYCOMB_DOGFOOD_INGEST_KEY}
+      otlp_http/dogfood-metrics:
+        endpoint: https://api-dogfood.honeycomb.io
+        headers:
+          x-honeycomb-team: ${env:HONEYCOMB_DOGFOOD_INGEST_KEY}
+          x-honeycomb-dataset: fakeco-metrics
+    service:
+      telemetry:
+        logs:
+          level: warn
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlp_http/honeycomb, otlp_http/dogfood]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlp_http/honeycomb, otlp_http/dogfood]
+        metrics:
+          receivers: [otlp, k8s_cluster]
+          processors: [memory_limiter, k8s_attributes, transform/service-name, batch]
+          exporters: [otlp_http/honeycomb-metrics, otlp_http/dogfood-metrics]
   no-key.yaml: |
     # No ingest key yet: take the telemetry and count it in the collector's log, so that the services run the same way.
     receivers:
