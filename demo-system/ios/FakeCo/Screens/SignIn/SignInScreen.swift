@@ -13,6 +13,7 @@ struct SignInScreen: View {
                     do { try await app.signIn(userId: "CUS-0001") } catch { self.error = error.localizedDescription }
                 }
             }
+            .accessibilityIdentifier("persona.CUS-0001")
             ErrorBox(message: error)
         }
         .padding()

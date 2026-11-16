@@ -49,3 +49,20 @@ not reachable the export fails quietly and the app is unaffected. The names are 
 - `FakeCo/UI/`: `Theme.swift` (the web palette), `Common.swift` (formatting, `.load(...)`, top bar, error box), `Donut.swift`.
 - `FakeCo/Screens/<screen>/`: one folder per screen.
 - `FakeCoTests/`: unit tests; `StubServer.swift` answers API calls without a server.
+
+## Accessibility identifiers
+
+The end-to-end scenario (`scripts/e2e/`) finds controls by these identifiers; keep them when changing a screen.
+
+| Identifier | Control |
+| --- | --- |
+| `persona.<id>` | Sign-in: the row or button that signs in as that person, for example `persona.CUS-0001`, `persona.OPS-kai` |
+| `signin.serverSettings` | Sign-in: opens Server settings |
+| `settings.server`, `settings.otlp`, `settings.save` | Server settings: the two fields and Save |
+| `home.openChat` | Customer home: opens a new Concierge chat |
+| `chat.input`, `chat.send` | Chat: the message box and Send |
+| `chat.chip` | Chat: every prompt chip (its label is the chip text, for example "Show my portfolio") |
+| `chat.thumbsUp`, `chat.thumbsDown` | Chat: feedback buttons of an assistant message |
+| `chat.assistantMessage` | Chat: an assistant message bubble |
+| `topbar.switchPerson` | Every signed-in screen: "Switch person" |
+| `staff.home` | Staff home: its root view |

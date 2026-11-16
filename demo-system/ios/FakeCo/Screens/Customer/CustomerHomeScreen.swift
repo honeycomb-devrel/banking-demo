@@ -8,6 +8,7 @@ struct CustomerHomeScreen: View {
     var body: some View {
         VStack(spacing: 16) {
             Button("Ask the Concierge") { app.showChat() }
+                .accessibilityIdentifier("home.openChat")
         }
         .appTopBar("Home", person: person)
         .telemetryScreen("CustomerHomeScreen")

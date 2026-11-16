@@ -152,6 +152,7 @@ private struct AppTopBar: ViewModifier {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Switch person") { app.signOut() }
+                        .accessibilityIdentifier("topbar.switchPerson")
                 }
             }
     }
