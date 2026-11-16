@@ -40,7 +40,7 @@ def judge(user, history, result):
     else:
         rel, why_rel = 1.0, f"Routing matches the request: {expected or 'answered directly'}."
     bad = unsupported_figures(result.answer, result.seen + [user])
-    hal = min(1.0, round(.4 + .1 * len(bad), 2)) if bad else 0.0
+    hal = max(0.0, round(.6 - .1 * len(bad), 2)) if bad else 1.0   # 1 = no unsupported claims
     return {"completeness": (comp, f"The agent {'completed' if comp >= .7 else 'did not complete'} the request. Outcome: {result.outcome}."),
             "relevance": (rel, why_rel),
             "hallucination": (hal, "No unsupported claims." if not bad else f"The answer states figures that are in no tool result: {', '.join(bad[:6])}.")}
@@ -57,7 +57,7 @@ def emit(conversation_id, user, history, result, attrs=None):
     logger = telemetry.logger(LOGGER)   # this process's logger: the records carry the service.name of the span they sit on
     offset = {"meta.time_since_span_start_ms": round((at - result.started_at) / 1e6, 3)} if result.started_at else {}
     for name, (score, why) in judge(user, history, result).items():
-        good = score <= .2 if name == "hallucination" else score >= .7
+        good = score >= .7
         label = "pass" if good else "fail"
         logger.emit(LogRecord(
             timestamp=at, observed_timestamp=now, trace_id=ctx.trace_id, span_id=ctx.span_id, trace_flags=TraceFlags(TraceFlags.SAMPLED), event_name="gen_ai.evaluation.result",
