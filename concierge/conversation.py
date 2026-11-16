@@ -124,7 +124,7 @@ def build_conv(c, t_start, runaway=False):
            "device.model.identifier": dev[2], "os.name": "Android", "os.type": "linux", "os.version": dev[3], "android.os.api_level": dev[4],
            "os.build_id": dev[5], "network.carrier.name": c["carrier"][0], "network.carrier.mcc": c["carrier"][1],
            "network.carrier.mnc": c["carrier"][2], "network.carrier.icc": "us", "network.connection.type": conn}
-    prov = with_marker(TracerProvider(resource=_res(res), id_generator=Ids()))
+    prov = with_marker(TracerProvider(resource=_res(res), id_generator=Ids(), shutdown_on_exit=False))
     prov.add_span_processor(SimpleSpanProcessor(SPANS))
     tr, lg = tracer("concierge-android", prov), logger_for(res, "concierge-android")
     conv["res"] = res

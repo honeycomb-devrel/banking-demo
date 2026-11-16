@@ -47,7 +47,7 @@ Run every command from the repo root. Each entry point is a module (`python3 -m 
 
 ```bash
 python3 -m pip install -r requirements-dev.txt     # the orb does this in .agents/setup
-python3 -m pytest                                  # about 7 s, needs no .env and no network
+python3 -m pytest                                  # about 2 min on 4 CPUs (parallel, pytest-xdist; -n0 runs serially), needs no .env and no network
 ```
 
 The suite never reaches Honeycomb: `tests/conftest.py` blocks sockets, removes the API keys from the environment,
