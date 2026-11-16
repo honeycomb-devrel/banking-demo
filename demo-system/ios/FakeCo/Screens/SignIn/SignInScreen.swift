@@ -1,6 +1,5 @@
 // Persona sign-in: pick a person, get a token, go to their home screen; also the server settings (Android: ui/signin/,
 // which matches demo-system/web/src/pages/SignIn.tsx).
-import Sessions
 import SwiftUI
 
 /// The screen with its state. RootView shows the person's home once `AppModel.signIn` has set the session.
@@ -32,7 +31,7 @@ struct SignInScreen: View {
                 otlpOverride: app.settings.otlpOverride,
                 defaultServerURL: app.settings.defaultServerURL,
                 activeOtlpURL: Telemetry.otlpURL,
-                sessionId: Telemetry.otlpURL.isEmpty ? "" : SessionManagerProvider.getInstance().peekSession()?.id ?? "",
+                sessionId: Telemetry.sessionId,
                 onSave: { server, otlp in
                     let oldServer = app.settings.serverURL
                     app.settings.serverURL = server
