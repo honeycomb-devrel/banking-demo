@@ -1,0 +1,13 @@
+{
+  "name": "fakeco-browser-loadgen",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Headless browsers that use the FakeCo web app like account holders do.",
+  "scripts": {
+    "start": "node loadgen.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.65.0"
+  }
+}

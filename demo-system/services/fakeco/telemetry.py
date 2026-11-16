@@ -1,12 +1,11 @@
-"""OpenTelemetry setup: traces, logs and metrics over OTLP/HTTP to the collector. See exporting() for when it exports."""
+"""OpenTelemetry setup: traces and logs over OTLP/HTTP to the collector. See exporting() for when it exports.
+No metrics: the traces have every request, and the collector sends the pod and container metrics (k8s/collector.yaml)."""
 import logging, os
 
-from opentelemetry import metrics, trace
+from opentelemetry import trace
 from opentelemetry._logs import get_logger_provider, set_logger_provider
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -43,16 +42,11 @@ def init(service):
     if _done:
         return
     _done = True
-    res, export = resource(service), exporting()
-    tp = TracerProvider(resource=res)
-    readers = []
-    if export:
-        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+    tp = TracerProvider(resource=resource(service))
+    if exporting():
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         tp.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(), schedule_delay_millis=2000))
-        readers.append(PeriodicExportingMetricReader(OTLPMetricExporter(), export_interval_millis=30_000))
     trace.set_tracer_provider(tp)
-    metrics.set_meter_provider(MeterProvider(resource=res, metric_readers=readers))
     lp = logger_provider(service)
     set_logger_provider(lp)
     root = logging.getLogger()
@@ -67,10 +61,6 @@ def init(service):
 
 def tracer():
     return trace.get_tracer("fakeco")
-
-
-def meter():
-    return metrics.get_meter("fakeco")
 
 
 def logger(name):

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploy the demo to the k3s cluster on an Amp Box:  demo-system/scripts/deploy-to-box.sh [namespace/box]   (default kenrimple/k8s-box)
-# Run scripts/build-images.sh first. Pass --no-images to apply only the manifests (nothing in services/ or web/ changed).
+# Run scripts/build-images.sh first. Pass --no-images to apply only the manifests (nothing in services/, web/ or browser-loadgen/ changed).
 #
-# What it does on the Box: imports the two images into k3s, applies k8s/ (namespace fakeco), makes an empty Secret `honeycomb` when there
+# What it does on the Box: imports the three images into k3s, applies k8s/ (namespace fakeco), makes an empty Secret `honeycomb` when there
 # is none (so the collector starts; scripts/set-honeycomb-keys.sh fills it), and restarts the pods so that they run the new images.
 # `amp boxes exec` stops a command after 60 s, so the slow steps run in the background on the Box and this script waits for them.
 set -euo pipefail
@@ -37,7 +37,7 @@ EXISTED=0; box "$K -n fakeco get deploy concierge-api >/dev/null 2>&1" && EXISTE
 box "cd /home/user/workspace/$DIR && $K apply -k k8s | grep -v unchanged || true"
 box "$K -n fakeco get secret honeycomb >/dev/null 2>&1 || KUBECTL='$K' /home/user/workspace/$DIR/scripts/set-honeycomb-keys.sh --clear"
 if [ "$IMAGES" = 1 ] && [ "$EXISTED" = 1 ]; then
-  box "$K -n fakeco rollout restart deploy -l fakeco/kind >/dev/null; $K -n fakeco rollout restart deploy/web deploy/loadgen >/dev/null"
+  box "$K -n fakeco rollout restart deploy -l fakeco/kind >/dev/null; $K -n fakeco rollout restart deploy/web deploy/loadgen deploy/browser-loadgen >/dev/null"
 fi
 echo "waiting for the pods..."
 for _ in $(seq 60); do

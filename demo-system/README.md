@@ -14,6 +14,7 @@ It makes the same telemetry as the generators in this repository (`concierge/`),
 | `services/fakeco/agents/` | The agent loop, the tools, and `policies.py`: what the scripted model "decides". |
 | `services/fakeco/model.py` | The simulated model call (tokens, latency, 429, context window). See "Model cost". |
 | `services/fakeco/loadgen/` | The load generator (`README.md` there lists its settings). |
+| `browser-loadgen/` | The browser load generator: headless Chromium, Firefox and WebKit that use the web app (Playwright). |
 | `web/` | The React app and its nginx image (`README.md` there lists routes and decisions). |
 | `android/` | The native Android app (sign-in, customer home, Concierge chat, staff overviews) with the OpenTelemetry Android agent; it uses the web pod's `/api` and `/otlp`. `README.md` there lists the telemetry. |
 | `k8s/` | Manifests for namespace `fakeco`. `services.generated.yaml` is written by `scripts/render_services.py`. |
@@ -31,12 +32,12 @@ There are no passwords. The sign-in page lists everyone; each browser tab keeps 
 ## Run it on Kubernetes
 
 ```sh
-DOCKER="sudo docker" demo-system/scripts/build-images.sh     # builds both images into demo-system/.build/
+DOCKER="sudo docker" demo-system/scripts/build-images.sh     # builds the three images into demo-system/.build/
 demo-system/scripts/deploy-to-box.sh [namespace/box]         # default kenrimple/k8s-box; --no-images applies only the manifests
 ```
 
 `deploy-to-box.sh` copies the images to the Box, imports them into k3s, applies `k8s/` and waits for the pods. On a 2-vCPU Box the 22
-Python services take about 4 minutes to start. For another cluster: push the two images to a registry, change the image names in
+Python services take about 4 minutes to start. For another cluster: push the three images to a registry, change the image names in
 `scripts/render_services.py`, `k8s/jobs.yaml` and `k8s/web.yaml`, and run `kubectl apply -k demo-system/k8s`.
 
 The web Service is a NodePort on 30080. On `kenrimple/k8s-box` the Box deployment `otel-demo` forwards its public URL to that port.
@@ -54,7 +55,8 @@ demo-system/scripts/set-honeycomb-keys.sh --from-file keys.env    # the same two
 demo-system/scripts/set-honeycomb-keys.sh --clear                 # stop sending
 ```
 
-- The ingest key is required. It sends traces, logs and metrics.
+- The ingest key is required. It sends traces, logs and metrics. The metrics are the CPU, memory, restarts and readiness of the pods and
+  containers in `fakeco`, which the collector and its node agent read from Kubernetes (`k8s/collector.yaml`); the services send no metrics.
 - The configuration key is optional and needs the "Manage Markers" permission. `concierge-api` uses it for the "View trace" links in the chat and for a marker when a story starts.
 - The script asks Honeycomb which environment each key belongs to, prints that name, and refuses `trading-system-app` and two keys from different environments. It never prints a key.
 - On the Box, kubectl is `sudo k3s kubectl`: run the script there with `KUBECTL="sudo k3s kubectl"`.
@@ -66,6 +68,11 @@ At the default load this is roughly one million events a day. Stop the load gene
 It signs in as random account holders and chats, trades and transfers, following the flows of the telemetry generator's stories. Operations
 controls it on the "Load generator" page: on/off, conversations and transactions per minute, and "auto stories" (it starts a random story
 every 10 to 20 minutes). To stop it completely: `kubectl -n fakeco scale deploy/loadgen --replicas=0`.
+
+The Deployment `browser-loadgen` adds real browsers: two headless Chromium, Firefox or WebKit visits at a time, on desktop, phone and
+tablet sizes, that sign in on the web app, browse and chat with the Concierge. They make the browser telemetry (`concierge-web`) that
+the API-only load generator cannot. It obeys the same on/off switch; its settings are in `browser-loadgen/README.md`. The image is
+about 700 MB compressed and 2.6 GB unpacked, most of it the three browsers.
 
 ## Stories and faults
 
@@ -108,10 +115,10 @@ cd ../web && npm run build
 ## Start again with fresh data
 
 ```sh
-kubectl -n fakeco scale deploy/loadgen --replicas=0
-kubectl -n fakeco wait --for=delete pod -l app=loadgen --timeout=60s
+kubectl -n fakeco scale deploy/loadgen deploy/browser-loadgen --replicas=0
+kubectl -n fakeco wait --for=delete pod -l 'app in (loadgen, browser-loadgen)' --timeout=60s
 kubectl -n fakeco exec deploy/concierge-api -- python -m fakeco.seed --reset
-kubectl -n fakeco scale deploy/loadgen --replicas=1
+kubectl -n fakeco scale deploy/loadgen deploy/browser-loadgen --replicas=1
 ```
 
 The reset drops and refills every table in about a second. The services keep running; requests in that second fail, and everyone must sign in again.
