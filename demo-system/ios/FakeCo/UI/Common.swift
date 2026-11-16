@@ -147,6 +147,8 @@ private struct AppTopBar: ViewModifier {
                             Text("\(person.name) · \(Theme.roleLabel(person.role)) · \(person.id)")
                                 .font(.caption)
                                 .foregroundStyle(Theme.onSurfaceVariant)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                     }
                 }

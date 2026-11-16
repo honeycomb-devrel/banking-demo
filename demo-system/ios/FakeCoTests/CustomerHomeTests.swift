@@ -45,7 +45,7 @@ final class CustomerHomeTests: XCTestCase {
 
         try await waitFor { self.hasLabel("$85,461.55") }
         XCTAssertTrue(element { $0.hasPrefix("Why was my transfer held?") } != nil)
-        XCTAssertEqual(calls(), ["/api/conversations": 1, "/api/notifications": 1, "/api/summary": 1])
+        XCTAssertEqual(homeCalls(), ["/api/notifications": 1, "/api/summary": 1])
 
         // Back at once (as a script does) and back after the push has settled (as a person does): one reload each.
         for (n, settle) in [(2, false), (3, true)] {
@@ -53,9 +53,9 @@ final class CustomerHomeTests: XCTestCase {
             try await waitFor { Telemetry.currentScreen == "ChatScreen" }
             if settle { try await Task.sleep(for: .seconds(1)) }
             app.back()
-            try await waitFor { self.calls() == ["/api/conversations": n, "/api/notifications": n, "/api/summary": n] }
+            try await waitFor { self.homeCalls() == ["/api/notifications": n, "/api/summary": n] }
             try await Task.sleep(for: .milliseconds(500))
-            XCTAssertEqual(calls(), ["/api/conversations": n, "/api/notifications": n, "/api/summary": n])
+            XCTAssertEqual(homeCalls(), ["/api/notifications": n, "/api/summary": n])
         }
     }
 
@@ -146,6 +146,9 @@ final class CustomerHomeTests: XCTestCase {
             try png.write(to: dir.appendingPathComponent("\(name).png"))
         }
     }
+
+    /// The calls only the home screen makes (the chat also loads /api/conversations and /api/config), with how often.
+    private func homeCalls() -> [String: Int] { calls().filter { ["/api/summary", "/api/notifications"].contains($0.key) } }
 
     /// API paths the stub server saw, with how often.
     private func calls() -> [String: Int] {
