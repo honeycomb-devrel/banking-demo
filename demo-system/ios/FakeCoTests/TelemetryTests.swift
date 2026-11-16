@@ -74,9 +74,10 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(warn.severity, .warn)
 
         Self.session.set(token: "t2", person: Person(id: "OPS-kai", role: .operations, name: "Kai"))
-        StubServer.reply("GET /api/ops/queues", "[]")
-        _ = try await app.api.opsQueues()
-        let span = try XCTUnwrap(apiSpans().last)
+        // GET /api/me, because no screen polls it: other tests' screens may still be polling the staff lists.
+        StubServer.reply("GET /api/me", #"{"id": "OPS-kai", "role": "operations", "name": "Kai"}"#)
+        _ = try await app.api.me()
+        let span = try XCTUnwrap(apiSpans().last { $0.attributes["url.full"]?.description.hasSuffix("/api/me") == true })
         XCTAssertEqual(span.attributes["app.staff.id"], .string("OPS-kai"))
         XCTAssertEqual(span.attributes["app.persona.role"], .string("operations"))
         XCTAssertNil(span.attributes["app.customer.id"])
