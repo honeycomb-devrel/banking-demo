@@ -37,7 +37,9 @@ final class E2EScenarioUITests: XCTestCase {
 
         // Background and foreground: device.app.lifecycle events, the background flush and a warm AppStart.
         mark("background")
-        XCUIDevice.shared.press(.home)
+        // Another app to the front, not XCUIDevice.press(.home): with the staff home polling, the Home press never
+        // returned in the iOS 27.3 Simulator.
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
         sleep(4)
         mark("foreground")
         app.activate()

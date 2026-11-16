@@ -36,7 +36,35 @@ Started in `AppModel.live()` by `Telemetry/Telemetry.swift`, before the API clie
 not reachable the export fails quietly and the app is unaffected. The names are the Android app's
 (`../android/README.md`), so one Honeycomb query covers both apps.
 
-(The full table is filled in as the screens land.)
+| What | Where it comes from | Shape |
+| --- | --- | --- |
+| Resource | `Telemetry.start`, on top of `ResourceExtension` (`DefaultResources`) | `service.name` `concierge-ios`, `service.version` (the app version, `0.2.0-demo`), `service.namespace` `fakeco-securities`, `deployment.environment.name` `demo`, `app.bundle.id`, plus the detectors' `device.model.identifier`, `device.id` (identifierForVendor), `os.type`, `os.name`, `os.version`, `os.description`, `telemetry.sdk.*` |
+| Every span and log record | `Sessions` (`SessionSpanProcessor`, `SessionLogRecordProcessor`); the app's global-attribute processors reading `SessionStore.currentPerson` | `session.id` (and `session.previous_id` after a timeout: 30 min idle or 4 h); `app.persona.role` and `app.customer.id` or `app.staff.id` while someone is signed in; `app.screen.name` (the screen on top) |
+| Sessions | `Sessions` (`SessionEventInstrumentation`) | `session.start` and `session.end` events |
+| App start | the app (`AppLifecycle` in `Telemetry.swift`; the SDK has none) | `AppStart` span, `start.type` cold (from process start to the first active scene) or warm (from foreground to active) |
+| Lifecycle | the app (`AppLifecycle`) | `device.app.lifecycle` events with `ios.app.state` active, inactive, background, foreground, terminate (OpenTelemetry semantic conventions); queued telemetry is flushed on background |
+| Screens | `.telemetryScreen(_:)` | `Appeared` and `Disappeared` spans with `app.screen.name` `SignInScreen`, `CustomerHomeScreen`, `ChatScreen`, `StaffHomeScreen` |
+| API calls | `URLSessionInstrumentation` (method swizzling, stable HTTP conventions); `NetworkStatus` | One CLIENT span per `/api` call, named after the method (`GET`, `POST`) as on Android, with `url.full`, `http.request.method`, `http.response.status_code`, `network.connection.type`; W3C `traceparent` on the request, so `concierge-api`'s server span is its child. Requests carry `x-app-version`. The exporters' own uploads are not traced. |
+| Chat send | `ApiClient.chat` (`ChatCallTag`) and the instrumentation callbacks in `Telemetry.swift` | `app.chat.chip` on the `POST` span of `/api/chat`; log records `chat message sent`, then `chat reply complete` or `chat request failed: <error>` (ERROR) in that span's trace |
+| Sign-in | `AppModel.signIn` | `app.sign_in` event after a successful sign-in (it carries the new persona); WARN log record `sign in failed: <error code>` on failure |
+| Thumbs up or down | `Screens/Chat/ChatModel.swift` with `Telemetry/UserFeedback.swift`, after `POST /api/messages/{id}/feedback` succeeds | `gen_ai.evaluation.result` event with `gen_ai.evaluation.name` `user_feedback`, `gen_ai.evaluation.score.label` up/down, `gen_ai.evaluation.score.value` 1/0, `gen_ai.conversation.id` and `app.feedback.tapped_at_unix_nano`; in the trace of the rated answer and stamped at the end of its client span when this app session fetched it. Never `gen_ai.operation.name`. |
+| Network changes | the app (`NetworkChanges`, NWPathMonitor) | `network.change` events with `network.status` available/lost and `network.connection.type` |
+| Crashes, hangs | `MetricKitInstrumentation` | MetricKit diagnostics (crash, hang, CPU and disk-write exceptions) as log records, and the daily `MXMetricPayload` span, on a device at the next launch. MetricKit does not deliver in the Simulator (Xcode: Debug > Simulate MetricKit Payloads). |
+| Instruments | `SignPostIntegration` (`OSSignposterIntegration`) | Every span is also an os_signpost interval, visible in Instruments |
+
+### Why these instrumentations
+
+- opentelemetry-swift has no separate contrib repository: its contrib code (for example `BaggagePropagationProcessor`) is in
+  opentelemetry-swift itself. The products above are the released ones that fit an iOS app; the others are exporters
+  for other backends, shims and a baggage processor the app does not need.
+- Crash reporting: the KSCrash-based `Crash` product is only on opentelemetry-swift main, not in 2.6.0, so the app uses
+  the released MetricKit instrumentation for crashes and hangs. Switch when a release includes `Crash`.
+- No OTel metrics: the Android contract has none, and MetricKit already covers launch time, hangs and resource use.
+- In the Simulator `network.connection.type` is `unavailable`: `NetworkStatus` only knows Wi-Fi and cellular, and the
+  Simulator uses the Mac's wired interface. On a phone it is `wifi` or `cell`.
+
+The end-to-end check in `scripts/e2e/` runs a scenario in the Simulator against the demo services and a local
+collector and checks this table.
 
 ## Layout of the code
 
