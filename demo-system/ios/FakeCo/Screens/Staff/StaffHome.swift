@@ -88,8 +88,8 @@ struct SupportHome: View {
             }
             Text(c.title).lineLimit(2)
             HStack(spacing: 6) {
-                if let outcome = c.lastOutcome { Badge(text: StaffFormat.label(outcome), tone: StaffFormat.outcomeTone(outcome)) } else { Muted("–") }
-                if c.hasNegativeFeedback { Badge(text: "👎", tone: .bad) }
+                if let outcome = c.lastOutcome { StaffBadge(text: StaffFormat.label(outcome), tone: StaffFormat.outcomeTone(outcome)) } else { Muted("–") }
+                if c.hasNegativeFeedback { StaffBadge(text: "👎", tone: .bad) }
                 Muted("\(c.messageCount) message\(c.messageCount == 1 ? "" : "s")").lineLimit(1)
             }
             .padding(.top, 4)
@@ -129,7 +129,7 @@ struct OperationsHome: View {
         Muted("Refreshes every 5 s")
         LoadSection(load: services, title: "Services") { rows in
             let healthy = rows.filter(\.healthy).count
-            Panel(title: "Services", action: Badge(text: "\(healthy)/\(rows.count) healthy", tone: healthy == rows.count ? .ok : .bad), padded: false) {
+            Panel(title: "Services", action: StaffBadge(text: "\(healthy)/\(rows.count) healthy", tone: healthy == rows.count ? .ok : .bad), padded: false) {
                 ForEach(Array(StaffFormat.servicesInOrder(rows).enumerated()), id: \.element.id) { i, s in
                     if i > 0 { Divider().overlay(Theme.outline) }
                     service(s)
@@ -221,7 +221,7 @@ struct ComplianceHome: View {
             HStack {
                 Text("\(usd(h.transfer.amount)) \(h.transfer.direction == "in" ? "deposit" : "withdrawal")").font(.headline)
                 Spacer(minLength: 6)
-                Badge(text: "Risk \(risk)%", tone: StaffFormat.riskTone(risk))
+                StaffBadge(text: "Risk \(risk)%", tone: StaffFormat.riskTone(risk))
             }
             HStack(spacing: 6) {
                 Text(h.customer.name).fontWeight(.semibold)
@@ -347,8 +347,8 @@ private struct Muted: View {
     }
 }
 
-/// A pill like the web's Badge (badge-ok, badge-warn, ...).
-private struct Badge: View {
+/// A pill like the web's StaffBadge (badge-ok, badge-warn, ...).
+private struct StaffBadge: View {
     let text: String
     let tone: StaffFormat.Tone
 
