@@ -1,0 +1,89 @@
+# XcodeGen spec for FakeCo.xcodeproj. The sources are synced folders, so a new .swift file under FakeCo/ or
+# FakeCoTests/ is part of the target without editing the project. Regenerate after changing this file:
+#   brew install xcodegen && xcodegen generate
+name: FakeCo
+options:
+  bundleIdPrefix: com.fakeco
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: 0.2.0-demo
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    # Defaults of the server settings (AppSettings.swift); override on the xcodebuild command line, for example
+    # xcodebuild ... FAKECO_SERVER_URL=http://192.168.1.20:30080
+    FAKECO_SERVER_URL: http://localhost:30080
+    FAKECO_OTLP_URL: ""
+packages:
+  opentelemetry-swift-core:
+    url: https://github.com/open-telemetry/opentelemetry-swift-core.git
+    exactVersion: 2.6.0
+  opentelemetry-swift:
+    url: https://github.com/open-telemetry/opentelemetry-swift.git
+    exactVersion: 2.6.0
+targets:
+  FakeCo:
+    type: application
+    platform: iOS
+    sources:
+      - path: FakeCo
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fakeco.securities
+        PRODUCT_NAME: FakeCo
+        INFOPLIST_FILE: FakeCo/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_PREVIEWS: YES
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - package: opentelemetry-swift-core
+        product: OpenTelemetryApi
+      - package: opentelemetry-swift-core
+        product: OpenTelemetrySdk
+      - package: opentelemetry-swift
+        product: OpenTelemetryProtocolExporterHTTP
+      - package: opentelemetry-swift
+        product: URLSessionInstrumentation
+      - package: opentelemetry-swift
+        product: NetworkStatus
+      - package: opentelemetry-swift
+        product: ResourceExtension
+      - package: opentelemetry-swift
+        product: Sessions
+      - package: opentelemetry-swift
+        product: SignPostIntegration
+      - package: opentelemetry-swift
+        product: MetricKitInstrumentation
+  FakeCoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FakeCoTests
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fakeco.securities.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/FakeCo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FakeCo
+        BUNDLE_LOADER: $(TEST_HOST)
+    dependencies:
+      - target: FakeCo
+      - package: opentelemetry-swift
+        product: InMemoryExporter
+schemes:
+  FakeCo:
+    build:
+      targets:
+        FakeCo: all
+        FakeCoTests: [test]
+    test:
+      targets:
+        - FakeCoTests
+      gatherCoverageData: false
+    run:
+      config: Debug
