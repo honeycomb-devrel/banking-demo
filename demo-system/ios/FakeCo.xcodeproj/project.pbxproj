@@ -1,0 +1,676 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09CE614B00FEF58646F1F330 /* OpenTelemetrySdk in Frameworks */ = {isa = PBXBuildFile; productRef = 4C908C4BC5C507B1C9C0F640 /* OpenTelemetrySdk */; };
+		24D23DFBAC4D7B2BDC4E30C6 /* OpenTelemetryApi in Frameworks */ = {isa = PBXBuildFile; productRef = 42AC1FF0F06359BD7AFCCE02 /* OpenTelemetryApi */; };
+		48C2DBC2A682C772715B6C01 /* InMemoryExporter in Frameworks */ = {isa = PBXBuildFile; productRef = 6DF4F93242D8A3AF08BFA9FD /* InMemoryExporter */; };
+		61D4C00F3D25824EB2C50614 /* SignPostIntegration in Frameworks */ = {isa = PBXBuildFile; productRef = A057D6BEE320A177DCB0A720 /* SignPostIntegration */; };
+		69730A3BEA5F3568B29CFE35 /* ResourceExtension in Frameworks */ = {isa = PBXBuildFile; productRef = D9ABBFC53416B121D742DFFA /* ResourceExtension */; };
+		7C7EE5D3C1C4A439FCBCBA1F /* Sessions in Frameworks */ = {isa = PBXBuildFile; productRef = 86B1DB009375F55D3AC32091 /* Sessions */; };
+		97FA4C4E740A8149A22C5F61 /* URLSessionInstrumentation in Frameworks */ = {isa = PBXBuildFile; productRef = 1D67252CD69456F2CFC691B9 /* URLSessionInstrumentation */; };
+		CE95967628BA19BF51FFC8A2 /* MetricKitInstrumentation in Frameworks */ = {isa = PBXBuildFile; productRef = D833DCC7B7E808DA86B5807E /* MetricKitInstrumentation */; };
+		D48638B65F6FC0E5C2B36D6E /* NetworkStatus in Frameworks */ = {isa = PBXBuildFile; productRef = 5004DFBB1F5BDB4E88F4F45A /* NetworkStatus */; };
+		F6B57667AF738506C96A9238 /* OpenTelemetryProtocolExporterHTTP in Frameworks */ = {isa = PBXBuildFile; productRef = 9835E6D387F21508BB4A9302 /* OpenTelemetryProtocolExporterHTTP */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4AB1BFE5AD3565513BE31B9E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C0AFEF980BC1C88E6B7D68EC /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7131098758D8BE78DA307629;
+			remoteInfo = FakeCo;
+		};
+		B14375C43CA7383913E03EF5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C0AFEF980BC1C88E6B7D68EC /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7131098758D8BE78DA307629;
+			remoteInfo = FakeCo;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		5BD0BC1516836D6D17DC7431 /* FakeCoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FakeCoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		88A6805A05326A18C089DFEA /* FakeCoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FakeCoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BCCC7C89A1F45EBF2218932A /* FakeCo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FakeCo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		8BD3E419B8F5ADCCC826AC5D /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 7131098758D8BE78DA307629 /* FakeCo */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		5CB56223EDA441C5609EE5CC /* FakeCoUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = FakeCoUITests;
+			sourceTree = "<group>";
+		};
+		C5C8FE70BD625DD1770BF5E1 /* FakeCo */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				8BD3E419B8F5ADCCC826AC5D /* PBXFileSystemSynchronizedBuildFileExceptionSet */,
+			);
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = FakeCo;
+			sourceTree = "<group>";
+		};
+		E2DC3FA198C9C3EB9C30C89F /* FakeCoTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = FakeCoTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A9B65FBCA7936A9BDA64D775 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				48C2DBC2A682C772715B6C01 /* InMemoryExporter in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D1E21947681C842AAB93C8EF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				24D23DFBAC4D7B2BDC4E30C6 /* OpenTelemetryApi in Frameworks */,
+				09CE614B00FEF58646F1F330 /* OpenTelemetrySdk in Frameworks */,
+				F6B57667AF738506C96A9238 /* OpenTelemetryProtocolExporterHTTP in Frameworks */,
+				97FA4C4E740A8149A22C5F61 /* URLSessionInstrumentation in Frameworks */,
+				D48638B65F6FC0E5C2B36D6E /* NetworkStatus in Frameworks */,
+				69730A3BEA5F3568B29CFE35 /* ResourceExtension in Frameworks */,
+				7C7EE5D3C1C4A439FCBCBA1F /* Sessions in Frameworks */,
+				61D4C00F3D25824EB2C50614 /* SignPostIntegration in Frameworks */,
+				CE95967628BA19BF51FFC8A2 /* MetricKitInstrumentation in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		9C164FEC120CC90CB15C0770 = {
+			isa = PBXGroup;
+			children = (
+				C5C8FE70BD625DD1770BF5E1 /* FakeCo */,
+				E2DC3FA198C9C3EB9C30C89F /* FakeCoTests */,
+				5CB56223EDA441C5609EE5CC /* FakeCoUITests */,
+				EAB1952EB42F667EA17B06D7 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EAB1952EB42F667EA17B06D7 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BCCC7C89A1F45EBF2218932A /* FakeCo.app */,
+				5BD0BC1516836D6D17DC7431 /* FakeCoTests.xctest */,
+				88A6805A05326A18C089DFEA /* FakeCoUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		13A64B6B9D745B47944A3D99 /* FakeCoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E0738489F5DAFF6F49CA385 /* Build configuration list for PBXNativeTarget "FakeCoUITests" */;
+			buildPhases = (
+				564D2EB9A3058BD7B4DC858B /* Sources */,
+				83C733D3D2FEA09D29D201F5 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1BB14D5CFDD4C259DE4B3C97 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				5CB56223EDA441C5609EE5CC /* FakeCoUITests */,
+			);
+			name = FakeCoUITests;
+			packageProductDependencies = (
+			);
+			productName = FakeCoUITests;
+			productReference = 88A6805A05326A18C089DFEA /* FakeCoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		7131098758D8BE78DA307629 /* FakeCo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3939570F22021D7F58FBCF9A /* Build configuration list for PBXNativeTarget "FakeCo" */;
+			buildPhases = (
+				BBAEF6361FCA5D78E24957DB /* Sources */,
+				E5EE91DB4F5AC862D204F72A /* Resources */,
+				D1E21947681C842AAB93C8EF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C5C8FE70BD625DD1770BF5E1 /* FakeCo */,
+			);
+			name = FakeCo;
+			packageProductDependencies = (
+				42AC1FF0F06359BD7AFCCE02 /* OpenTelemetryApi */,
+				4C908C4BC5C507B1C9C0F640 /* OpenTelemetrySdk */,
+				9835E6D387F21508BB4A9302 /* OpenTelemetryProtocolExporterHTTP */,
+				1D67252CD69456F2CFC691B9 /* URLSessionInstrumentation */,
+				5004DFBB1F5BDB4E88F4F45A /* NetworkStatus */,
+				D9ABBFC53416B121D742DFFA /* ResourceExtension */,
+				86B1DB009375F55D3AC32091 /* Sessions */,
+				A057D6BEE320A177DCB0A720 /* SignPostIntegration */,
+				D833DCC7B7E808DA86B5807E /* MetricKitInstrumentation */,
+			);
+			productName = FakeCo;
+			productReference = BCCC7C89A1F45EBF2218932A /* FakeCo.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9E422E0217A13CF211C07E42 /* FakeCoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7ECBF10DD42FA395E98E4CCB /* Build configuration list for PBXNativeTarget "FakeCoTests" */;
+			buildPhases = (
+				50935084583EAB1FE219C4D5 /* Sources */,
+				07825E25B1BD22123B831CFC /* Resources */,
+				A9B65FBCA7936A9BDA64D775 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4CEB10F0125B79EBDF69CAF2 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				E2DC3FA198C9C3EB9C30C89F /* FakeCoTests */,
+			);
+			name = FakeCoTests;
+			packageProductDependencies = (
+				6DF4F93242D8A3AF08BFA9FD /* InMemoryExporter */,
+			);
+			productName = FakeCoTests;
+			productReference = 5BD0BC1516836D6D17DC7431 /* FakeCoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C0AFEF980BC1C88E6B7D68EC /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					13A64B6B9D745B47944A3D99 = {
+						DevelopmentTeam = "";
+						TestTargetID = 7131098758D8BE78DA307629;
+					};
+					7131098758D8BE78DA307629 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					9E422E0217A13CF211C07E42 = {
+						DevelopmentTeam = "";
+					};
+				};
+			};
+			buildConfigurationList = ABE07EBAE7AC4493F3ED42AD /* Build configuration list for PBXProject "FakeCo" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9C164FEC120CC90CB15C0770;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */,
+				9F534EBB46D440554B996642 /* XCRemoteSwiftPackageReference "opentelemetry-swift-core" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = EAB1952EB42F667EA17B06D7 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7131098758D8BE78DA307629 /* FakeCo */,
+				9E422E0217A13CF211C07E42 /* FakeCoTests */,
+				13A64B6B9D745B47944A3D99 /* FakeCoUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		07825E25B1BD22123B831CFC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		83C733D3D2FEA09D29D201F5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E5EE91DB4F5AC862D204F72A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		50935084583EAB1FE219C4D5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		564D2EB9A3058BD7B4DC858B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BBAEF6361FCA5D78E24957DB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1BB14D5CFDD4C259DE4B3C97 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7131098758D8BE78DA307629 /* FakeCo */;
+			targetProxy = B14375C43CA7383913E03EF5 /* PBXContainerItemProxy */;
+		};
+		4CEB10F0125B79EBDF69CAF2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7131098758D8BE78DA307629 /* FakeCo */;
+			targetProxy = 4AB1BFE5AD3565513BE31B9E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		020FC96E589F07EFE70469FA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FakeCo/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities;
+				PRODUCT_NAME = FakeCo;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		32E2AEE5FE40B768A625F9CC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FakeCo/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities;
+				PRODUCT_NAME = FakeCo;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		47CDA2F0E7BD6218DF32D9B9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				FAKECO_OTLP_URL = "";
+				FAKECO_SERVER_URL = "http://localhost:30080";
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = "0.2.0-demo";
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		63BBF5CC6A8EC3508411A258 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FakeCo;
+			};
+			name = Release;
+		};
+		7B4DAA4B60E82F8234949F59 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FakeCo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FakeCo";
+			};
+			name = Release;
+		};
+		8767C33D209860418BECCC41 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/FakeCo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FakeCo";
+			};
+			name = Debug;
+		};
+		C6DDC8E60F6B44AE08F6CD6B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				FAKECO_OTLP_URL = "";
+				FAKECO_SERVER_URL = "http://localhost:30080";
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = "0.2.0-demo";
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D8D33A65FBB3434A5AD4B624 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FakeCo;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3939570F22021D7F58FBCF9A /* Build configuration list for PBXNativeTarget "FakeCo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				020FC96E589F07EFE70469FA /* Debug */,
+				32E2AEE5FE40B768A625F9CC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5E0738489F5DAFF6F49CA385 /* Build configuration list for PBXNativeTarget "FakeCoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D8D33A65FBB3434A5AD4B624 /* Debug */,
+				63BBF5CC6A8EC3508411A258 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7ECBF10DD42FA395E98E4CCB /* Build configuration list for PBXNativeTarget "FakeCoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8767C33D209860418BECCC41 /* Debug */,
+				7B4DAA4B60E82F8234949F59 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		ABE07EBAE7AC4493F3ED42AD /* Build configuration list for PBXProject "FakeCo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				47CDA2F0E7BD6218DF32D9B9 /* Debug */,
+				C6DDC8E60F6B44AE08F6CD6B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		9F534EBB46D440554B996642 /* XCRemoteSwiftPackageReference "opentelemetry-swift-core" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/open-telemetry/opentelemetry-swift-core.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.6.0;
+			};
+		};
+		9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/open-telemetry/opentelemetry-swift.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.6.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		1D67252CD69456F2CFC691B9 /* URLSessionInstrumentation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = URLSessionInstrumentation;
+		};
+		42AC1FF0F06359BD7AFCCE02 /* OpenTelemetryApi */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9F534EBB46D440554B996642 /* XCRemoteSwiftPackageReference "opentelemetry-swift-core" */;
+			productName = OpenTelemetryApi;
+		};
+		4C908C4BC5C507B1C9C0F640 /* OpenTelemetrySdk */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9F534EBB46D440554B996642 /* XCRemoteSwiftPackageReference "opentelemetry-swift-core" */;
+			productName = OpenTelemetrySdk;
+		};
+		5004DFBB1F5BDB4E88F4F45A /* NetworkStatus */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = NetworkStatus;
+		};
+		6DF4F93242D8A3AF08BFA9FD /* InMemoryExporter */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = InMemoryExporter;
+		};
+		86B1DB009375F55D3AC32091 /* Sessions */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = Sessions;
+		};
+		9835E6D387F21508BB4A9302 /* OpenTelemetryProtocolExporterHTTP */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = OpenTelemetryProtocolExporterHTTP;
+		};
+		A057D6BEE320A177DCB0A720 /* SignPostIntegration */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = SignPostIntegration;
+		};
+		D833DCC7B7E808DA86B5807E /* MetricKitInstrumentation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = MetricKitInstrumentation;
+		};
+		D9ABBFC53416B121D742DFFA /* ResourceExtension */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9FB5F95CF2DA603FDF1FCE13 /* XCRemoteSwiftPackageReference "opentelemetry-swift" */;
+			productName = ResourceExtension;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = C0AFEF980BC1C88E6B7D68EC /* Project object */;
+}
