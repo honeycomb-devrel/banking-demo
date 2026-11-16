@@ -36,12 +36,22 @@ final class TelemetryTests: XCTestCase {
 
     private func apiSpans() -> [SpanData] { Self.spans.getFinishedSpanItems().filter { $0.kind == .client } }
 
+    /// The newest finished client span whose url.full ends with `path`. The instrumentation can end the span just after
+    /// the completion handler has returned the response, so wait for it up to 2 s.
+    private func apiSpan(_ path: String) async throws -> SpanData {
+        for _ in 0..<40 {
+            if let span = apiSpans().last(where: { $0.attributes["url.full"]?.description.hasSuffix(path) == true }) { return span }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return try XCTUnwrap(nil as SpanData?, "no client span for \(path)")
+    }
+
     func testSignInSpansCarryTraceparentAndPersona() async throws {
         StubServer.reply("POST /api/login", #"{"token": "t1", "user": {"id": "CUS-0001", "role": "customer", "name": "Ana Diaz"}}"#)
         StubServer.reply("GET /api/me", #"{"id": "CUS-0001", "role": "customer", "name": "Ana Diaz", "account_id": "ACC-0001"}"#)
         try await app.signIn(userId: "CUS-0001")
 
-        let login = try XCTUnwrap(apiSpans().first { $0.attributes["url.full"]?.description.hasSuffix("/api/login") == true })
+        let login = try await apiSpan("/api/login")
         XCTAssertEqual(login.name, "POST")
         XCTAssertEqual(login.attributes["http.response.status_code"], .int(200))
         XCTAssertNotNil(login.attributes["session.id"])
@@ -51,7 +61,7 @@ final class TelemetryTests: XCTestCase {
         XCTAssertEqual(req.value(forHTTPHeaderField: "x-app-version"), "0.2.0-demo")
 
         // GET /api/me runs after the token is stored, so it carries the persona; the login call did not have one yet.
-        let me = try XCTUnwrap(apiSpans().first { $0.attributes["url.full"]?.description.hasSuffix("/api/me") == true })
+        let me = try await apiSpan("/api/me")
         XCTAssertEqual(me.attributes["app.customer.id"], .string("CUS-0001"))
         XCTAssertEqual(me.attributes["app.persona.role"], .string("customer"))
         XCTAssertNil(me.attributes["app.staff.id"])
@@ -77,7 +87,7 @@ final class TelemetryTests: XCTestCase {
         // GET /api/me, because no screen polls it: other tests' screens may still be polling the staff lists.
         StubServer.reply("GET /api/me", #"{"id": "OPS-kai", "role": "operations", "name": "Kai"}"#)
         _ = try await app.api.me()
-        let span = try XCTUnwrap(apiSpans().last { $0.attributes["url.full"]?.description.hasSuffix("/api/me") == true })
+        let span = try await apiSpan("/api/me")
         XCTAssertEqual(span.attributes["app.staff.id"], .string("OPS-kai"))
         XCTAssertEqual(span.attributes["app.persona.role"], .string("operations"))
         XCTAssertNil(span.attributes["app.customer.id"])
@@ -90,7 +100,7 @@ final class TelemetryTests: XCTestCase {
         defer { Telemetry.screenDisappeared("ChatScreen") }
         let result = try await app.api.chat(conversationId: nil, message: "Show my portfolio", chip: true)
 
-        let span = try XCTUnwrap(apiSpans().first { $0.attributes["url.full"]?.description.hasSuffix("/api/chat") == true })
+        let span = try await apiSpan("/api/chat")
         XCTAssertEqual(span.attributes["app.chat.chip"], .bool(true))
         XCTAssertEqual(span.attributes["app.screen.name"], .string("ChatScreen"))
         XCTAssertEqual(result.clientSpan?.spanId, span.spanId)
@@ -117,7 +127,7 @@ final class TelemetryTests: XCTestCase {
             _ = try await app.api.chat(conversationId: "c9", message: "hi", chip: false)
             XCTFail("chat should fail")
         } catch {}
-        let span = try XCTUnwrap(apiSpans().first { $0.attributes["url.full"]?.description.hasSuffix("/api/chat") == true })
+        let span = try await apiSpan("/api/chat")
         XCTAssertEqual(span.attributes["app.chat.chip"], .bool(false))
         let err = try XCTUnwrap(newLogs().first { $0.spanContext?.spanId == span.spanId && $0.severity == .error })
         XCTAssertEqual(err.body, .string("chat request failed: HTTP 502"))
