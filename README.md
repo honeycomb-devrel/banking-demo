@@ -133,7 +133,7 @@ alternatives are linking by trace id only, or a last span that holds the evaluat
 `TypeError` or `RangeError` (`concierge/catalog.py: AGENT_BUGS`, Node.js stack in `exception.stacktrace`). The one error and its `exception` event sit on
 the specialist's `execute_event_loop_cycle`; the tool span, `invoke_agent PortfolioSpecialist`, `ask_*` and `invoke_agent Concierge` are not in error. The
 specialist answers with the error text, the Concierge tells the customer it hit an internal error, and the client shows that answer. Scores: completeness 0-0.2,
-relevance 0.8-0.95, hallucination 0. The story: a PortfolioSpecialist release at its start (p = 0.1 for 11 h), a partial fix 11 h later (p = 0.05 for 24 h), then it is over. Played at
+relevance 0.8-0.95, hallucination 1 (1 = no unsupported claims). The story: a PortfolioSpecialist release at its start (p = 0.1 for 11 h), a partial fix 11 h later (p = 0.05 for 24 h), then it is over. Played at
 2026-10-19T17:00Z on a 250-conversation day it gave about 2 on the first evening and 2-3 the next day. Find it with `app.scenario = agent_bug`, or `COUNT` of
 `exception.type` on `execute_event_loop_cycle` in `portfolio-specialist`. The dry run lists the affected conversations.
 
