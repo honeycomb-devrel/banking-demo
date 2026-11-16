@@ -262,7 +262,9 @@ def ambient(sim, customers):
         local = dt.datetime.fromtimestamp(t / 1e9, ET)
         level = {5: .55, 6: .5}.get(local.weekday(), 1.0)
         day = fmt_utc(t)[:10]
-        funded = funded_by_day.setdefault(day, [c for c in customers if card_account(c, day)["funded"]])
+        if day not in funded_by_day:   # not setdefault: its default would be computed again for every slot
+            funded_by_day[day] = [c for c in customers if card_account(c, day)["funded"]]
+        funded = funded_by_day[day]
         mid = t + slot // 2
         lam_b = sim.scale * level * BALANCE_EVENTS_PER_DAY * (MORNING[local.hour] + .2) / (sum(MORNING) + 4.8) / 6 * beats.ambient(mid, "sweeps")
         lam_p = sim.scale * level * CARD_PURCHASES_PER_DAY * hw[local.hour] / 6
@@ -294,7 +296,7 @@ def ambient(sim, customers):
 def poll_tracer(conv):
     """The conversation's Android client, for traces whose ids come from BO (the conversation's own tracer draws them from R)."""
     if "bo_tracer" not in conv:
-        prov = with_marker(TracerProvider(resource=_res(conv["res"]), id_generator=BoIds()))
+        prov = with_marker(TracerProvider(resource=_res(conv["res"]), id_generator=BoIds(), shutdown_on_exit=False))
         prov.add_span_processor(SimpleSpanProcessor(SINK))
         conv["bo_tracer"] = prov.get_tracer("concierge-android")
     return conv["bo_tracer"]

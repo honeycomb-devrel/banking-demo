@@ -83,23 +83,29 @@ def with_marker(p):
     return p
 
 
+_resources = {}  # Resource.create starts a thread pool for its detectors, so each distinct resource is built once
+
+
 def _res(attrs):
     """service.instance.id comes from the attributes and the run id, not from the SDK's random one, so the same seed gives the same data (exports are compared byte by byte)."""
-    iid = str(uuid.UUID(bytes=hashlib.md5(json.dumps([BUILD_ID, attrs], sort_keys=True, default=str).encode()).digest()))
-    return Resource.create({"service.instance.id": iid, **attrs, "build.id": BUILD_ID})
+    key = json.dumps([BUILD_ID, attrs], sort_keys=True, default=str)
+    if key not in _resources:
+        iid = str(uuid.UUID(bytes=hashlib.md5(key.encode()).digest()))
+        _resources[key] = Resource.create({"service.instance.id": iid, **attrs, "build.id": BUILD_ID})
+    return _resources[key]
 def provider(svc, bo=False):
     if (svc, bo) not in _providers:
         p = TracerProvider(resource=_res({"service.name": svc, "service.version": BACKEND_VERSION,
                                           "deployment.environment.name": "production",
                                           "host.name": hashlib.md5(svc.encode()).hexdigest()[:12],
-                                          "host.arch": "arm64"}), id_generator=BoIds() if bo else Ids())
+                                          "host.arch": "arm64"}), id_generator=BoIds() if bo else Ids(), shutdown_on_exit=False)
         with_marker(p).add_span_processor(SimpleSpanProcessor(SINK if bo else SPANS))
         _providers[(svc, bo)] = p
     return _providers[(svc, bo)]
-def reset_providers(): _providers.clear()
+def reset_providers(): _providers.clear(); _resources.clear()
 def tracer(svc, prov=None, bo=False): return (prov or provider(svc, bo)).get_tracer(svc)
 def logger_for(attrs, scope):
-    lp = LoggerProvider(resource=_res(attrs))
+    lp = LoggerProvider(resource=_res(attrs), shutdown_on_exit=False)
     if STORY_MARKER:
         lp.add_log_record_processor(StoryMarker())
     lp.add_log_record_processor(SimpleLogRecordProcessor(LOGS))
