@@ -7,7 +7,7 @@ traces and logs to the demo collector with [opentelemetry-swift](https://github.
 
 ## Build
 
-On a Mac with Xcode 16.3 or newer (tested with 16.4, 26.1.1 and 27.3):
+On a Mac with Xcode 27 (tested with 27.2):
 
 ```sh
 open FakeCo.xcodeproj           # or, from the command line:
@@ -15,12 +15,8 @@ scripts/test.sh                 # build, then run the unit tests in the iPhone 1
 ```
 
 `FakeCo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` pins the dependencies of
-opentelemetry-swift to versions that build with Swift 6.1 (Xcode 16.3). Keep it that way: resolve with Xcode 16.4
-(`DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer xcodebuild -resolvePackageDependencies ...` after
-deleting `Package.resolved`) when you change a package, because newer Xcode versions pin releases of swift-log,
-swift-protobuf, swift-crypto and others that need Swift 6.2, and Xcode 16 then shows "Missing package product" for
-every OpenTelemetry product. opentelemetry-swift 2.6.0 requires grpc-swift exactly 1.27.6, which needs Swift 6.1, so
-Xcode 16.0 to 16.2 cannot build the app.
+opentelemetry-swift to versions resolved with Xcode 27. Some of them (swift-log, swift-protobuf, swift-crypto and
+others) need Swift 6.2 or newer, so Xcode 16 cannot build the app.
 
 If Xcode shows "Missing package product" after an earlier failed resolution: File > Packages > Reset Package Caches,
 then File > Packages > Resolve Package Versions (or close Xcode and delete `~/Library/Developer/Xcode/DerivedData/FakeCo-*`).
