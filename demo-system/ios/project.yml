@@ -75,6 +75,20 @@ targets:
       - target: FakeCo
       - package: opentelemetry-swift
         product: InMemoryExporter
+  # The end-to-end scenario (scripts/e2e/), against a live server; not part of the FakeCo scheme's tests.
+  FakeCoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: FakeCoUITests
+        type: syncedFolder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fakeco.securities.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: FakeCo
+    dependencies:
+      - target: FakeCo
 schemes:
   FakeCo:
     build:
@@ -87,3 +101,12 @@ schemes:
       gatherCoverageData: false
     run:
       config: Debug
+  FakeCoE2E:
+    build:
+      targets:
+        FakeCo: all
+        FakeCoUITests: [test]
+    test:
+      targets:
+        - FakeCoUITests
+      gatherCoverageData: false

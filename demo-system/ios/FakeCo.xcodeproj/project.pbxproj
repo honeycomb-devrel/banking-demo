@@ -27,10 +27,18 @@
 			remoteGlobalIDString = 7131098758D8BE78DA307629;
 			remoteInfo = FakeCo;
 		};
+		B14375C43CA7383913E03EF5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C0AFEF980BC1C88E6B7D68EC /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7131098758D8BE78DA307629;
+			remoteInfo = FakeCo;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		5BD0BC1516836D6D17DC7431 /* FakeCoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FakeCoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		88A6805A05326A18C089DFEA /* FakeCoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FakeCoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BCCC7C89A1F45EBF2218932A /* FakeCo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FakeCo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -45,6 +53,15 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		5CB56223EDA441C5609EE5CC /* FakeCoUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			path = FakeCoUITests;
+			sourceTree = "<group>";
+		};
 		C5C8FE70BD625DD1770BF5E1 /* FakeCo */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -101,6 +118,7 @@
 			children = (
 				C5C8FE70BD625DD1770BF5E1 /* FakeCo */,
 				E2DC3FA198C9C3EB9C30C89F /* FakeCoTests */,
+				5CB56223EDA441C5609EE5CC /* FakeCoUITests */,
 				EAB1952EB42F667EA17B06D7 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -110,6 +128,7 @@
 			children = (
 				BCCC7C89A1F45EBF2218932A /* FakeCo.app */,
 				5BD0BC1516836D6D17DC7431 /* FakeCoTests.xctest */,
+				88A6805A05326A18C089DFEA /* FakeCoUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -117,6 +136,28 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		13A64B6B9D745B47944A3D99 /* FakeCoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E0738489F5DAFF6F49CA385 /* Build configuration list for PBXNativeTarget "FakeCoUITests" */;
+			buildPhases = (
+				564D2EB9A3058BD7B4DC858B /* Sources */,
+				83C733D3D2FEA09D29D201F5 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1BB14D5CFDD4C259DE4B3C97 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				5CB56223EDA441C5609EE5CC /* FakeCoUITests */,
+			);
+			name = FakeCoUITests;
+			packageProductDependencies = (
+			);
+			productName = FakeCoUITests;
+			productReference = 88A6805A05326A18C089DFEA /* FakeCoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		7131098758D8BE78DA307629 /* FakeCo */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 3939570F22021D7F58FBCF9A /* Build configuration list for PBXNativeTarget "FakeCo" */;
@@ -181,6 +222,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					13A64B6B9D745B47944A3D99 = {
+						DevelopmentTeam = "";
+						TestTargetID = 7131098758D8BE78DA307629;
+					};
 					7131098758D8BE78DA307629 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
@@ -210,12 +255,20 @@
 			targets = (
 				7131098758D8BE78DA307629 /* FakeCo */,
 				9E422E0217A13CF211C07E42 /* FakeCoTests */,
+				13A64B6B9D745B47944A3D99 /* FakeCoUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		07825E25B1BD22123B831CFC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		83C733D3D2FEA09D29D201F5 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -239,6 +292,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		564D2EB9A3058BD7B4DC858B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		BBAEF6361FCA5D78E24957DB /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -249,6 +309,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		1BB14D5CFDD4C259DE4B3C97 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7131098758D8BE78DA307629 /* FakeCo */;
+			targetProxy = B14375C43CA7383913E03EF5 /* PBXContainerItemProxy */;
+		};
 		4CEB10F0125B79EBDF69CAF2 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 7131098758D8BE78DA307629 /* FakeCo */;
@@ -365,6 +430,23 @@
 			};
 			name = Debug;
 		};
+		63BBF5CC6A8EC3508411A258 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FakeCo;
+			};
+			name = Release;
+		};
 		7B4DAA4B60E82F8234949F59 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -460,6 +542,23 @@
 			};
 			name = Release;
 		};
+		D8D33A65FBB3434A5AD4B624 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.fakeco.securities.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FakeCo;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -468,6 +567,15 @@
 			buildConfigurations = (
 				020FC96E589F07EFE70469FA /* Debug */,
 				32E2AEE5FE40B768A625F9CC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5E0738489F5DAFF6F49CA385 /* Build configuration list for PBXNativeTarget "FakeCoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D8D33A65FBB3434A5AD4B624 /* Debug */,
+				63BBF5CC6A8EC3508411A258 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
