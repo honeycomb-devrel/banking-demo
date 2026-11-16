@@ -51,13 +51,17 @@ The keys live in the Secret `honeycomb` in namespace `fakeco`. Do not write that
 
 ```sh
 FAKECO_HONEYCOMB_INGEST_KEY=...  FAKECO_HONEYCOMB_CONFIGURATION_KEY=...  demo-system/scripts/set-honeycomb-keys.sh
-demo-system/scripts/set-honeycomb-keys.sh --from-file keys.env    # the same two names as NAME=value lines; the file is deleted after
+demo-system/scripts/set-honeycomb-keys.sh --from-file keys.env    # the same names as NAME=value lines; the file is deleted after
 demo-system/scripts/set-honeycomb-keys.sh --clear                 # stop sending
 ```
 
 - The ingest key is required. It sends traces, logs and metrics. The metrics are the CPU, memory, restarts and readiness of the pods and
   containers in `fakeco`, which the collector and its node agent read from Kubernetes (`k8s/collector.yaml`); the services send no metrics.
 - The configuration key is optional and needs the "Manage Markers" permission. `concierge-api` uses it for the "View trace" links in the chat and for a marker when a story starts.
+- `FAKECO_DOGFOOD_INGEST_KEY` is optional: an ingest key of Honeycomb US Dogfood (`api-dogfood.honeycomb.io`). With it the collector
+  sends everything to both places; without it, only to the first. Run the script again without it to stop the copy.
+- `FAKECO_DOGFOOD_CONFIGURATION_KEY` is optional and needs `FAKECO_DOGFOOD_INGEST_KEY` of the same environment: each story marker then goes to
+  Dogfood too. The "View trace" links stay on the first environment.
 - The script asks Honeycomb which environment each key belongs to, prints that name, and refuses `trading-system-app` and two keys from different environments. It never prints a key.
 - On the Box, kubectl is `sudo k3s kubectl`: run the script there with `KUBECTL="sudo k3s kubectl"`.
 

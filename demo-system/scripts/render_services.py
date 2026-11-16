@@ -55,6 +55,8 @@ spec:
 API_ENV = """
             - name: HONEYCOMB_CONFIGURATION_KEY
               valueFrom: {secretKeyRef: {name: honeycomb, key: HONEYCOMB_CONFIGURATION_KEY, optional: true}}
+            - name: HONEYCOMB_DOGFOOD_CONFIGURATION_KEY
+              valueFrom: {secretKeyRef: {name: honeycomb, key: HONEYCOMB_DOGFOOD_CONFIGURATION_KEY, optional: true}}
             - name: HONEYCOMB_API_URL
               valueFrom: {secretKeyRef: {name: honeycomb, key: HONEYCOMB_API_URL, optional: true}}"""
 
