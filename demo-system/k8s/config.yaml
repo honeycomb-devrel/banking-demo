@@ -15,3 +15,5 @@ data:
   FAKECO_ENV: demo
   # 1 is the speed of a real model call (seconds per answer). Lower it, for example 0.3, for quicker chats.
   FAKECO_MODEL_SPEED: "1"
+  # "off": starting a story makes no Honeycomb marker (its title tells the audience which faults are on). Restart concierge-api after a change.
+  FAKECO_STORY_MARKERS: "off"
