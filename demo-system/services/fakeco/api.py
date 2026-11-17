@@ -562,7 +562,8 @@ def build():
                              db.J(params), name, t0 + parts[0]["from"] * length, t0 + max(x["to"] for x in parts) * length, fault)
         await db.execute("UPDATE stories SET active = true, started_at = to_timestamp(%s), expires_at = to_timestamp(%s), started_by = %s WHERE name = %s", t0, t0 + length, p["id"], name)
         trace.get_current_span().set_attributes({"app.story.name": name, "app.story.minutes": length / 60})
-        asyncio.create_task(honeycomb.marker(f"story: {s['title']}", "story", t0, t0 + length))
+        if config.story_markers():
+            asyncio.create_task(honeycomb.marker(f"story: {s['title']}", "story", t0, t0 + length))
         return story_view(await db.fetchrow(STORY + " WHERE name = %s", name))
 
     @app.post("/api/ops/stories/{name}/stop")

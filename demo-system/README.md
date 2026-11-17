@@ -58,6 +58,8 @@ demo-system/scripts/set-honeycomb-keys.sh --clear                 # stop sending
 - The ingest key is required. It sends traces, logs and metrics. The metrics are the CPU, memory, restarts and readiness of the pods and
   containers in `fakeco`, which the collector and its node agent read from Kubernetes (`k8s/collector.yaml`); the services send no metrics.
 - The configuration key is optional and needs the "Manage Markers" permission. `concierge-api` uses it for the "View trace" links in the chat and for a marker when a story starts.
+  The marker's title names the story, which tells the audience what is broken, so `FAKECO_STORY_MARKERS` in `k8s/config.yaml` is `"off"`.
+  To get markers, set it to `"on"`, apply it, and run `kubectl -n fakeco rollout restart deploy/concierge-api`.
 - `FAKECO_DOGFOOD_INGEST_KEY` is optional: an ingest key of Honeycomb US Dogfood (`api-dogfood.honeycomb.io`). With it the collector
   sends everything to both places; without it, only to the first. Run the script again without it to stop the copy.
 - `FAKECO_DOGFOOD_CONFIGURATION_KEY` is optional and needs `FAKECO_DOGFOOD_INGEST_KEY` of the same environment: each story marker then goes to

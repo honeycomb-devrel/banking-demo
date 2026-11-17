@@ -49,6 +49,11 @@ def environment():
     return os.environ.get("FAKECO_ENV", "demo")
 
 
+def story_markers():
+    """False when FAKECO_STORY_MARKERS is "off": starting a story then puts no marker in Honeycomb, whose title would name the faults."""
+    return os.environ.get("FAKECO_STORY_MARKERS", "on").strip().lower() != "off"
+
+
 def url(service):
     """Base URL of another service: its Kubernetes Service, or a local port when FAKECO_LOCAL=1."""
     if os.environ.get("FAKECO_LOCAL") == "1":
