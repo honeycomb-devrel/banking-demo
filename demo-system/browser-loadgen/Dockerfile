@@ -6,7 +6,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund \
  && npx playwright install --with-deps --only-shell chromium firefox webkit \
+ && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/*
 COPY loadgen.mjs ./
 USER node
+# tini is PID 1 and reaps the browser processes Playwright orphans. Without it they stay as zombies until the pod
+# reaches its pid limit and no browser starts (spawn EAGAIN).
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "loadgen.mjs"]
