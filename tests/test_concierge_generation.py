@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 import pytest
 
 from common.timeutil import MIN, parse_utc
-from concierge import beats, catalog
+from concierge import beats, catalog, processes
 from concierge.conversation import APPLIED_OUTCOMES, build_conv
 from concierge.customers import MAX_CUSTOMERS, alloc, app_version, default_customers, holdings, make_customers
 from concierge.runtime import LOGS, MS, R, SPANS
@@ -958,6 +958,14 @@ class TestBackOffice:
         assert max(w for _, w in waits) > 10 * max(before)
         peak = max(range(len(waits)), key=lambda i: waits[i][1])
         assert all(waits[i][1] <= waits[i - 1][1] + 8000 for i in range(peak + 1, min(peak + 20, len(waits))) if waits[i][0] > waits[peak][0] and waits[i][1] > 4000)   # it drains, it does not grow again
+
+    def test_an_order_trace_outlasts_a_slow_confirmation_publish(self, monkeypatch):
+        """The order.confirmed publish is the last child of an order; when it is slow (rare, and on a rebalance leg there is no ticket update after it), the root still holds it."""
+        dur = processes.dur
+        monkeypatch.setattr(processes, "dur", lambda median, sigma=.4: 30 * MS if (median, sigma) == (3, .3) else dur(median, sigma))   # every publish takes 30 ms
+        sim = build(seed=24, hours=6, per_day=250)
+        assert any(s["name"] == "publish order.confirmed" for s in sim.spans)
+        assert validate(sim.spans, sim.logs, sim.lo, sim.hi) == []
 
     def test_one_account_is_worked_in_order_by_one_worker(self, bo_sim):
         for q in ("orders", "transfers.outbound", "sweeps"):

@@ -251,8 +251,8 @@ def order_execution(m, st, wait, depth):
     t = end(sp, c + ms(1))
     root.set_attributes({"order.status": status, "order.filled_quantity": sum(fills), "order.venue": venue, "order.avg_price": round(o["price"], 2)})
     pe, ctx = tr.publish(svc, root, t + ms(1), "settlement.instructions", {"order.id": o["id"]})
-    tr.publish("notification-service", root, pe + ms(1), "order.confirmed", {"order.id": o["id"]})
-    out = conclude(tr, root, pe + ms(8), m, svc, "completed")
+    ce, _ = tr.publish("notification-service", root, pe + ms(1), "order.confirmed", {"order.id": o["id"]})
+    out = conclude(tr, root, max(pe + ms(8), ce + ms(1)), m, svc, "completed")   # a rebalance leg has no ticket update to wait for, so a slow publish could outlast the root
     out.settle = NS(ctx=ctx, end=pe, order=o, notional=round(sum(fills) * o["price"], 2))
     return out
 
