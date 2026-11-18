@@ -24,6 +24,8 @@ KINDS = {"Stocks": ("EQ", ["Holdings", "Systems", "Industries", "Labs", "Energy"
          "Real Estate": ("RE", ["REIT", "Property Trust", "Realty Income"], (25, 160), 14), "Commodities": ("CM", ["Metals Trust", "Energy Fund", "Agriculture Fund"], (18, 210), 14),
          "Cash": ("MM", ["Cash Reserve", "Treasury Money Market"], (1, 1), 5)}
 HISTORY_DAYS = 420
+PLANS = {"bronze": .3, "silver": .45, "gold": .25}
+HEAVY_LOTS = (8_800, 9_800)   # the one Bronze customer whose dividend reinvestment opened thousands of tax lots (fault settlement_lot_cache_leak)
 CLASS_VOL = {"Stocks": .013, "Real Estate": .011, "Commodities": .012, "Bonds": .004, "Cash": 0.0}
 
 
@@ -58,6 +60,16 @@ def history(r, instr, today):
     return rows
 
 
+def plans(n=60):
+    """Each customer's plan and open tax lots: [(plan, tax_lots)]. Its own random source, so the rest of the seed stays the same. The whales are Gold;
+    exactly one Bronze customer has thousands of lots, everyone else a few hundred at most."""
+    r = random.Random(23)
+    out = [("gold" if i >= 58 else r.choices(list(PLANS), list(PLANS.values()))[0], max(8, round(r.lognormvariate(4.6, .7)))) for i in range(1, n + 1)]
+    heavy = r.choice([i for i, (plan, _) in enumerate(out) if plan == "bronze"])
+    out[heavy] = ("bronze", r.randint(*HEAVY_LOTS))
+    return out
+
+
 def seed(conn, today=None):
     r = random.Random(7)
     today = today or dt.date.today()
@@ -72,15 +84,16 @@ def seed(conn, today=None):
     for sym, _, cls, price in instr:
         by_class.setdefault(cls, []).append((sym, price))
     names = r.sample([(f, l) for f in FIRST for l in LAST], 60)
-    asset_n = 0
+    asset_n, plan_lots = 0, plans(len(names))
     for i, (first, last) in enumerate(names, 1):
+        plan, lots = plan_lots[i - 1]
         cid, aid, whale = f"CUS-{i:04d}", f"ACC-{i:04d}", i >= 58
         email = f"{first}.{last}@example.com".lower().replace("á", "a").replace("ö", "o")
-        cur.execute("INSERT INTO customers (id, name, first_name, email, whale, funded, wallet_floor, wallet_target, app_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        cur.execute("INSERT INTO customers (id, name, first_name, email, whale, funded, wallet_floor, wallet_target, app_version, plan) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     (cid, f"{first} {last}", first, email, whale, r.random() < .35 or whale, r.choice([50, 100, 200]), r.choice([500, 1000, 2000]),
-                     r.choices(["0.1.0-demo", "0.1.1-demo", "0.2.0-demo"], [1, 2, 4])[0]))
-        cur.execute("INSERT INTO accounts VALUES (%s, %s, %s, %s, %s)", (aid, cid, round(r.lognormvariate(9.2 if not whale else 11.5, .8), 2), round(r.lognormvariate(5.7, .9), 2),
-                                                                         round(r.lognormvariate(6, 1.3), 2)))
+                     r.choices(["0.1.0-demo", "0.1.1-demo", "0.2.0-demo"], [1, 2, 4])[0], plan))
+        cur.execute("INSERT INTO accounts VALUES (%s, %s, %s, %s, %s, %s)", (aid, cid, round(r.lognormvariate(9.2 if not whale else 11.5, .8), 2), round(r.lognormvariate(5.7, .9), 2),
+                                                                         round(r.lognormvariate(6, 1.3), 2), lots))
         # a target mix of asset classes, then positions drawn to match it
         stocks, cash = r.randint(30, 70), r.randint(3, 10)
         bonds = r.randint(8, max(8, min(35, 90 - stocks - cash)))

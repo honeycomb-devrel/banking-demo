@@ -23,6 +23,10 @@ FAULTS = {
     "bank_down": ("The partner bank answers HTTP 503 for this share of ACH submissions; they are retried and some dead-letter.", {"rate": 0.8}, "ach-gateway"),
     "ach_returns": ("The bank returns this share of ACH entries (R01, R02, R03) a little later.", {"rate": 0.15}, "ach-gateway"),
     "settle_fail": ("This share of the chunks of a settlement run has a failed delivery and a buy-in.", {"rate": 0.25}, "settlement-service"),
+    "settlement_lot_cache_leak": ("A settlement-service release keeps the raw tax lots of Bronze-plan accounts in memory for the settlement cycle and never lets go. From the next "
+                                  "cycle on (every every_minutes, on the clock), reconciling Bronze accounts gets slower and slower (most of all the one with thousands of lots), "
+                                  "the pod's memory climbs, and after about minutes it is OOM-killed. It does it again every cycle while on; turning it off frees the memory.",
+                                  {"every_minutes": 120, "minutes": 20, "scan_s": 6}, "settlement-service"),
 }
 
 

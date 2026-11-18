@@ -67,7 +67,7 @@ demo-system/scripts/set-honeycomb-keys.sh --clear                 # stop sending
 - The script asks Honeycomb which environment each key belongs to, prints that name, and refuses `trading-system-app` and two keys from different environments. It never prints a key.
 - On the Box, kubectl is `sudo k3s kubectl`: run the script there with `KUBECTL="sudo k3s kubectl"`.
 
-At the default load this is roughly one million events a day. Stop the load generator when nobody is looking.
+At the default load this is roughly one million events a day, plus about 400,000 from settlement-service's account reconciliations, which run while the load generator is on. Stop the load generator when nobody is looking.
 
 ## Load generator
 
@@ -85,6 +85,14 @@ about 700 MB compressed and 2.6 GB unpacked, most of it the three browsers.
 A story is a named set of fault flags with a time limit, for example `trades-service-slow`, `bank-outage-ach-returns` or `rate-limit-afternoon`. Operations
 starts and stops them on the "Stories" page; "Fault flags" shows and edits the single flags. The names and effects match the stories of
 `python3 -m concierge` in this repository.
+
+One flag has no story: `settlement_lot_cache_leak`. It plays out over a long time and starts on its own at every settlement cycle (every 2 h,
+on the clock). Each cycle, settlement-service's Bronze-plan reconciliations slow down, one Bronze customer most of all. The pod's memory climbs
+until Kubernetes OOM-kills it after about 20 minutes. It repeats every cycle until the flag is turned off (`services/INTERNALS.md`,
+"Settlement cycle"). To start it at once, turn the flag on and then start a settlement run on the "Runs" page: a run started by a person opens a
+cycle immediately (the load generator's own runs do not). To rehearse, set its `minutes` to 5.
+
+New faults and the `plan` and `tax_lots` columns come from the seed, so a database seeded before them needs the reset in "Start again with fresh data".
 
 ## Model cost
 
