@@ -1,10 +1,12 @@
 -- FakeCo Securities demo: all state lives here. Money is double precision on purpose (a fake broker; it keeps JSON simple).
 CREATE TABLE settings (key text PRIMARY KEY, value jsonb NOT NULL);
 CREATE TABLE customers (id text PRIMARY KEY, name text NOT NULL, first_name text NOT NULL, email text NOT NULL, whale boolean NOT NULL DEFAULT false,
-    funded boolean NOT NULL DEFAULT false, wallet_floor float8 NOT NULL DEFAULT 100, wallet_target float8 NOT NULL DEFAULT 1000, app_version text NOT NULL DEFAULT '0.2.0-demo');
+    funded boolean NOT NULL DEFAULT false, wallet_floor float8 NOT NULL DEFAULT 100, wallet_target float8 NOT NULL DEFAULT 1000, app_version text NOT NULL DEFAULT '0.2.0-demo',
+    plan text NOT NULL DEFAULT 'silver');   -- bronze | silver | gold
 CREATE TABLE staff (id text PRIMARY KEY, name text NOT NULL, role text NOT NULL, email text NOT NULL, hidden boolean NOT NULL DEFAULT false);
 CREATE TABLE sessions (token text PRIMARY KEY, user_id text NOT NULL, role text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE accounts (id text PRIMARY KEY, customer_id text NOT NULL REFERENCES customers, cash_balance float8 NOT NULL, wallet_balance float8 NOT NULL, mmf_balance float8 NOT NULL DEFAULT 0);
+CREATE TABLE accounts (id text PRIMARY KEY, customer_id text NOT NULL REFERENCES customers, cash_balance float8 NOT NULL, wallet_balance float8 NOT NULL, mmf_balance float8 NOT NULL DEFAULT 0,
+    tax_lots int NOT NULL DEFAULT 0);   -- open tax lots, which settlement-service reconciles
 CREATE TABLE instruments (symbol text PRIMARY KEY, name text NOT NULL, asset_class text NOT NULL, price float8);
 CREATE TABLE price_history (symbol text NOT NULL, trade_date date NOT NULL, close float8 NOT NULL, volume bigint NOT NULL, PRIMARY KEY (symbol, trade_date));
 CREATE TABLE holdings (asset_id text PRIMARY KEY, account_id text NOT NULL REFERENCES accounts, symbol text NOT NULL REFERENCES instruments, quantity float8 NOT NULL, UNIQUE (account_id, symbol));
