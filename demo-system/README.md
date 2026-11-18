@@ -9,6 +9,7 @@ It makes the same telemetry as the generators in this repository (`concierge/`),
 | Where | What |
 | --- | --- |
 | `SPEC.md` | The public API, the people, the chat cards and the telemetry conventions. Start here. |
+| `STORIES.md` | The stories of the demo, for the presenter: how to start each one, how to find it in Honeycomb, and why Honeycomb finds it. |
 | `services/INTERNALS.md` | Tables, queue messages, internal routes and what each back-office process does. |
 | `services/fakeco/` | All Python code. One image; `python -m fakeco.run <service>` starts one service. |
 | `services/fakeco/agents/` | The agent loop, the tools, and `policies.py`: what the scripted model "decides". |
@@ -84,7 +85,7 @@ about 700 MB compressed and 2.6 GB unpacked, most of it the three browsers.
 
 A story is a named set of fault flags with a time limit, for example `trades-service-slow`, `bank-outage-ach-returns` or `rate-limit-afternoon`. Operations
 starts and stops them on the "Stories" page; "Fault flags" shows and edits the single flags. The names and effects match the stories of
-`python3 -m concierge` in this repository.
+`python3 -m concierge` in this repository. `STORIES.md` tells each story for the presenter: how to find it in Honeycomb and what it shows.
 
 ## Model cost
 
