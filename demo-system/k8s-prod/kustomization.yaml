@@ -6,6 +6,7 @@ kind: Kustomization
 namespace: devrel-banking-demo
 resources:
   - ../k8s
+  - collector-s3.yaml
 patches:
   # Pulumi owns the Namespace.
   - target: {kind: Namespace}
@@ -66,6 +67,27 @@ patches:
       - {op: replace, path: /metadata/name, value: devrel-banking-demo-otel-collector}
       - {op: replace, path: /roleRef/name, value: devrel-banking-demo-otel-collector}
       - {op: replace, path: /subjects/0/namespace, value: devrel-banking-demo}
+      - {op: add, path: /subjects/-, value: {kind: ServiceAccount, name: otel-collector-s3, namespace: devrel-banking-demo}}
+
+  # The S3 copy (collector-s3.yaml). Only the contrib image has the awss3 exporter; the node agents stay on the k8s image.
+  - target: {kind: Deployment, name: otel-collector}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: otel-collector}
+      spec:
+        template:
+          spec:
+            serviceAccountName: otel-collector-s3
+            containers:
+              - name: collector
+                image: otel/opentelemetry-collector-contrib:0.165.0
+                args: ["--config=/conf/$(COLLECTOR_CONFIG).yaml", "--config=/conf-s3/s3.yaml"]
+                volumeMounts:
+                  - {name: conf-s3, mountPath: /conf-s3}
+            volumes:
+              - name: conf-s3
+                configMap: {name: otel-collector-s3}
 
   # EKS kubelets have self-signed serving certificates.
   - target: {kind: DaemonSet, name: otel-node-agent}

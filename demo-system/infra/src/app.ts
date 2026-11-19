@@ -9,6 +9,8 @@ export interface AppConfig {
   honeycombSecretData: pulumi.Input<Record<string, string>>;
   /** The objects of the prod overlay, images in place (src/manifests.ts). */
   objects: pulumi.Input<any[]>;
+  /** What the pods need before they start, such as the collector's Pod Identity association (src/s3.ts). */
+  manifestsDependOn?: pulumi.Resource[];
   k8sProvider: k8s.Provider;
 }
 
@@ -43,7 +45,7 @@ export function createApp(cfg: AppConfig): AppResources {
   const manifests = new k8s.yaml.v2.ConfigGroup(
     "demo-system",
     { objs: cfg.objects },
-    { ...opts, dependsOn: [namespace, honeycombSecret] },
+    { ...opts, dependsOn: [namespace, honeycombSecret, ...(cfg.manifestsDependOn ?? [])] },
   );
 
   const ingress = new k8s.networking.v1.Ingress(
