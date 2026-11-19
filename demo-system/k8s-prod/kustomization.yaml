@@ -1,0 +1,142 @@
+# The prod deploy (devrel-banking-demo on the devrel EKS cluster): demo-system/k8s with the changes a shared cluster needs.
+# Do not apply it by hand: demo-system/infra (Pulumi) renders it with `kubectl kustomize`, puts in the ECR image digests and applies it.
+# What Pulumi adds itself: the Namespace, the Secrets `honeycomb` and `web-basic-auth`, and the ALB Ingress.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: devrel-banking-demo
+resources:
+  - ../k8s
+patches:
+  # Pulumi owns the Namespace.
+  - target: {kind: Namespace}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: fakeco}
+
+  # The cluster has no EBS storage driver, so Postgres keeps its data in the pod. The data is fake: a new pod seeds itself
+  # (the seed container), which replaces the seed Job. A container restart keeps the data; only a new pod starts again.
+  - target: {kind: PersistentVolumeClaim, name: postgres-data}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: postgres-data}
+  - target: {kind: Job, name: seed}
+    patch: |-
+      $patch: delete
+      apiVersion: batch/v1
+      kind: Job
+      metadata: {name: seed}
+  - target: {kind: Deployment, name: postgres}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: postgres}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: postgres
+                resources:
+                  requests: {cpu: 50m, memory: 320Mi}   # 285 MiB p95 on the Box
+              - name: seed
+                image: fakeco-services:dev
+                imagePullPolicy: IfNotPresent
+                command: [sh, -c, "until python -m fakeco.seed; do sleep 5; done; exec sleep infinity"]
+                envFrom:
+                  - configMapRef: {name: fakeco}
+                env:
+                  - {name: DATABASE_URL, value: "postgresql://fakeco:fakeco@127.0.0.1:5432/fakeco"}
+                resources:
+                  requests: {cpu: 20m, memory: 64Mi}
+                  limits: {memory: 300Mi}
+            volumes:
+              - name: data
+                persistentVolumeClaim: null
+                emptyDir: {sizeLimit: 2Gi}
+
+  # A cluster-wide name must not clash with another tenant's.
+  - target: {kind: ClusterRole, name: fakeco-otel-collector}
+    patch: |-
+      - {op: replace, path: /metadata/name, value: devrel-banking-demo-otel-collector}
+  - target: {kind: ClusterRoleBinding, name: fakeco-otel-collector}
+    patch: |-
+      - {op: replace, path: /metadata/name, value: devrel-banking-demo-otel-collector}
+      - {op: replace, path: /roleRef/name, value: devrel-banking-demo-otel-collector}
+      - {op: replace, path: /subjects/0/namespace, value: devrel-banking-demo}
+
+  # EKS kubelets have self-signed serving certificates.
+  - target: {kind: DaemonSet, name: otel-node-agent}
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata: {name: otel-node-agent}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: agent
+                env:
+                  - {name: KUBELET_INSECURE_SKIP_VERIFY, value: "true"}
+
+  # The Box has room for one copy of each service only; the cluster can start the new pod before it stops the old one.
+  - target: {kind: Deployment, labelSelector: "fakeco/kind"}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: any}
+      spec:
+        strategy: {type: RollingUpdate}
+
+  # The ALB reaches web on 8080, which asks for the shared password; 8081 never asks and is for the browser load generator.
+  - target: {kind: Service, name: web}
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata: {name: web}
+      spec:
+        type: ClusterIP
+        ports:
+          - {name: http, port: 8080, targetPort: 8080, nodePort: null}
+          - {name: internal, port: 8081, targetPort: 8081}
+  - target: {kind: Deployment, name: web}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: web}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: web
+                env:
+                  - {name: BASIC_AUTH, value: devrel-banking-demo}
+                volumeMounts:
+                  - {name: basic-auth, mountPath: /etc/nginx/auth, readOnly: true}
+            volumes:
+              - name: basic-auth
+                secret: {secretName: web-basic-auth}
+  - target: {kind: Deployment, name: browser-loadgen}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: browser-loadgen}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: browser-loadgen
+                env:
+                  - {name: WEB_URL, value: "http://web:8081"}
+                resources:
+                  requests: {cpu: "1", memory: 768Mi}   # 1.05 CPU p95 on the Box
+
+  - target: {kind: ConfigMap, name: fakeco}
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: {name: fakeco}
+      data:
+        FAKECO_ENV: prod

@@ -1,0 +1,5 @@
+{
+  "require": "ts-node/register/transpile-only",
+  "spec": "tests/**/*.spec.ts",
+  "timeout": 20000
+}

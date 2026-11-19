@@ -33,7 +33,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {{fieldRef: {{fieldPath: metadata.name}}}}
-            - {{name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name={name},k8s.pod.name=$(K8S_POD_NAME)"}}{extra_env}
+            - name: K8S_NAMESPACE
+              valueFrom: {{fieldRef: {{fieldPath: metadata.namespace}}}}
+            - {{name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name={name},k8s.pod.name=$(K8S_POD_NAME)"}}{extra_env}
           ports: [{{containerPort: 8080}}]
           readinessProbe:
             httpGet: {{path: /healthz, port: 8080}}

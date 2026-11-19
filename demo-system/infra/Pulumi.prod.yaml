@@ -1,0 +1,19 @@
+# The secrets come from the ESC environment honeycomb-devrel/devrel-banking-demo/prod-aws (pulumiConfig):
+#   honeycombIngestKey         (secret) the prod Honeycomb environment: every trace, log and metric
+#   honeycombConfigurationKey  (secret) the same environment: "View trace" links and story markers
+#   dogfoodIngestKey           (secret, optional) Empire of Software in Honeycomb US Dogfood: a copy of everything
+#   dogfoodConfigurationKey    (secret, optional) the same Dogfood environment: story markers there too
+#   demoPassword               (secret) the shared password of the web app (user "demo")
+environment:
+  - devrel-banking-demo/prod-aws
+config:
+  aws:region: eu-west-1
+  aws:allowedAccountIds:
+    - "657166037864"   # really-devrel-sandbox, where the devrel EKS cluster is
+  pulumi:disable-default-providers:
+    - kubernetes
+  devrel-banking-demo:namespace: devrel-banking-demo
+  devrel-banking-demo:hostname: devrel-banking-demo.devrel.hny.wtf
+  # The existing wildcard certificate of the devrel domain in ACM eu-west-1, the one takeout-telemetry's ALB uses
+  # (its ESC environment takeout-telemetry/prod-aws holds it as certificateArn). Nothing creates or manages it here.
+  devrel-banking-demo:certificateArn: arn:aws:acm:eu-west-1:657166037864:certificate/30c18e4d-02ed-4afe-9e4d-d0a9bfce80f1

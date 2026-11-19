@@ -13,8 +13,9 @@ and `OBJECTIVES.md` for the task list. Do the next open objective unless told ot
 - Give every span an explicit start and end time. Run the offline span checks (O3) before exporting.
 - Evaluation log records must never set `gen_ai.operation.name` to `invoke_agent`, `chat` or `execute_tool`.
 - Query Honeycomb with the `honeycomb-mcp` tools. Do not use the Kibble or Prod servers.
-- The `honeycomb-dogfood-us` tools are allowed too. The owner (kenrimple) uses Dogfood to try new Honeycomb features. The demo app on the Box (`demo-system/`)
-  dual-sends to Honeycomb production and to Dogfood (team `empire-of-software`); see "Honeycomb keys" in `demo-system/README.md`.
+- The `honeycomb-dogfood-us` tools are allowed too. The owner (kenrimple) uses Dogfood to try new Honeycomb features. The demo app (`demo-system/`) has two targets:
+  dev, the Box, sends to Honeycomb production only (its Dogfood copy is off); prod, on EKS (`demo-system/infra`, Pulumi), sends to its own
+  Honeycomb production environment and to Dogfood (team `empire-of-software`). See "Honeycomb keys" in `demo-system/README.md` and `demo-system/infra/README.md`.
 - Environments: `ai-in-finance` (card-auth, key `HONEYCOMB_API_KEY`), `trading-system-app` (real app, key `TRADING_HONEYCOMB_API_KEY`),
   and the new simulation environment (key `SIM_HONEYCOMB_API_KEY`). Do not send simulated data to `trading-system-app`.
 - Honeycomb sends data to the environment its API key belongs to. Environment names typed or stored next to a key carry no authority: take the name from the key (`common/guards.env_name_of`).

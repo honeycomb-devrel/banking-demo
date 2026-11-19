@@ -1,5 +1,5 @@
 # Every service and the browser (through the web pod's /otlp path) send OTLP/HTTP to the `otel-collector` Deployment; it sends everything on
-# to Honeycomb. The metrics are Kubernetes metrics of the pods and containers in namespace fakeco: the `otel-node-agent` DaemonSet reads CPU,
+# to Honeycomb. The metrics are Kubernetes metrics of the pods and containers in its own namespace: the `otel-node-agent` DaemonSet reads CPU,
 # memory, network and filesystem use from the kubelet on its node, and the collector reads restarts, readiness, phases, replicas, requests
 # and limits from the Kubernetes API. The services send no metrics of their own: their traces already have every request.
 # The Secret `honeycomb` (scripts/set-honeycomb-keys.sh) picks the collector's configuration: `honeycomb` with an ingest key, `no-key` without one,
@@ -17,7 +17,8 @@ data:
             endpoint: 0.0.0.0:4318
       k8s_cluster:
         collection_interval: 30s
-        namespaces: [fakeco]
+        namespaces:
+          - ${env:K8S_NAMESPACE}
         metrics:
           k8s.container.status.reason: {enabled: true}   # OOMKilled, CrashLoopBackOff, ImagePullBackOff, ...
           k8s.pod.status_reason: {enabled: true}
@@ -32,7 +33,7 @@ data:
       k8s_attributes:
         auth_type: serviceAccount
         filter:
-          namespace: fakeco
+          namespace: ${env:K8S_NAMESPACE}
         pod_association:
           - sources: [{from: resource_attribute, name: k8s.pod.uid}]
         extract:
@@ -83,7 +84,8 @@ data:
             endpoint: 0.0.0.0:4318
       k8s_cluster:
         collection_interval: 30s
-        namespaces: [fakeco]
+        namespaces:
+          - ${env:K8S_NAMESPACE}
         metrics:
           k8s.container.status.reason: {enabled: true}   # OOMKilled, CrashLoopBackOff, ImagePullBackOff, ...
           k8s.pod.status_reason: {enabled: true}
@@ -98,7 +100,7 @@ data:
       k8s_attributes:
         auth_type: serviceAccount
         filter:
-          namespace: fakeco
+          namespace: ${env:K8S_NAMESPACE}
         pod_association:
           - sources: [{from: resource_attribute, name: k8s.pod.uid}]
         extract:
@@ -159,7 +161,8 @@ data:
             endpoint: 0.0.0.0:4318
       k8s_cluster:
         collection_interval: 30s
-        namespaces: [fakeco]
+        namespaces:
+          - ${env:K8S_NAMESPACE}
     processors:
       batch:
         timeout: 10s
@@ -188,8 +191,9 @@ data:
       kubelet_stats:
         collection_interval: 30s
         auth_type: serviceAccount
-        # The kubelet's certificate must be signed by the cluster CA (k3s does that). Where it is self-signed, add insecure_skip_verify: true.
+        # k3s signs the kubelet's certificate with the cluster CA; EKS kubelets have self-signed ones (KUBELET_INSECURE_SKIP_VERIFY=true there)
         endpoint: https://${env:K8S_NODE_IP}:10250
+        insecure_skip_verify: ${env:KUBELET_INSECURE_SKIP_VERIFY}
         metric_groups: [node, pod, container]
         metrics:
           k8s.container.memory_limit_utilization: {enabled: true}   # 1.0 is the OOM kill
@@ -206,12 +210,12 @@ data:
         error_mode: ignore
         metrics:
           metric:
-            - resource.attributes["k8s.namespace.name"] != nil and resource.attributes["k8s.namespace.name"] != "fakeco"
+            - resource.attributes["k8s.namespace.name"] != nil and resource.attributes["k8s.namespace.name"] != "${env:K8S_NAMESPACE}"
       k8s_attributes:
         auth_type: serviceAccount
         filter:
           node_from_env_var: K8S_NODE_NAME
-          namespace: fakeco
+          namespace: ${env:K8S_NAMESPACE}
         pod_association:
           - sources: [{from: resource_attribute, name: k8s.pod.uid}]
         extract:
@@ -289,6 +293,9 @@ spec:
           args: ["--config=/conf/$(COLLECTOR_CONFIG).yaml"]
           envFrom:
             - secretRef: {name: honeycomb}
+          env:
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
           ports: [{containerPort: 4318}]
           resources:
             requests: {cpu: 20m, memory: 64Mi}
@@ -321,6 +328,9 @@ spec:
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
             - name: K8S_NODE_IP
               valueFrom: {fieldRef: {fieldPath: status.hostIP}}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: KUBELET_INSECURE_SKIP_VERIFY, value: "false"}
           resources:
             requests: {cpu: 10m, memory: 48Mi}
             limits: {memory: 150Mi}

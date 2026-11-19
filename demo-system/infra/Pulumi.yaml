@@ -1,0 +1,4 @@
+name: devrel-banking-demo
+runtime:
+  name: nodejs
+description: Prod deploy of the demo system (demo-system/) on the devrel EKS cluster. The Amp Box is dev and is not deployed from here.

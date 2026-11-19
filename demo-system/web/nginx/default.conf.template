@@ -1,18 +1,33 @@
 # Rendered by the nginx image at start (envsubst) into /etc/nginx/conf.d/default.conf.
 # Variables: API_UPSTREAM (for example http://concierge-api:8080)
 #            OTLP_UPSTREAM (for example http://otel-collector:4318)
-# Only those two are substituted (see NGINX_ENVSUBST_FILTER in the Dockerfile);
+#            BASIC_AUTH (off, or the realm of the password prompt on port 8080; the
+#                        users are in /etc/nginx/auth/htpasswd)
+# Only those are substituted (see NGINX_ENVSUBST_FILTER in the Dockerfile);
 # nginx's own $variables stay as they are.
+
+# Port 8080 is the way in from outside and asks for the password when BASIC_AUTH
+# is not off. Port 8081 never asks: it is for the browser load generator inside
+# the cluster, which can already reach every service without a password.
+map $server_port $basic_auth_realm {
+    8081    off;
+    default "${BASIC_AUTH}";
+}
 
 server {
     listen 8080;
+    listen 8081;
     server_name _;
 
     root /usr/share/nginx/html;
     index index.html;
 
-    # Kubernetes probes.
+    auth_basic $basic_auth_realm;
+    auth_basic_user_file /etc/nginx/auth/htpasswd;
+
+    # Kubernetes probes and the load balancer's health check.
     location = /healthz {
+        auth_basic off;
         access_log off;
         default_type text/plain;
         return 200 "ok\n";
