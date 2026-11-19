@@ -23,7 +23,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=concierge-api,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=concierge-api,k8s.pod.name=$(K8S_POD_NAME)"}
             - name: HONEYCOMB_CONFIGURATION_KEY
               valueFrom: {secretKeyRef: {name: honeycomb, key: HONEYCOMB_CONFIGURATION_KEY, optional: true}}
             - name: HONEYCOMB_DOGFOOD_CONFIGURATION_KEY
@@ -70,7 +72,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=concierge-orchestrator,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=concierge-orchestrator,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -111,7 +115,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=portfolio-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=portfolio-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -152,7 +158,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=trades-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=trades-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -193,7 +201,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=transfers-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=transfers-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -234,7 +244,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=rebalance-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=rebalance-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -275,7 +287,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=ticket-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=ticket-specialist,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -316,7 +330,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=portfolio-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=portfolio-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -357,7 +373,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=trades-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=trades-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -398,7 +416,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=transfers-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=transfers-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -439,7 +459,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=ticket-status-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=ticket-status-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -480,7 +502,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=order-router,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=order-router,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -521,7 +545,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=ledger-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=ledger-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -562,7 +588,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=compliance-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=compliance-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -603,7 +631,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=venue-gateway,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=venue-gateway,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -644,7 +674,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=fraud-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=fraud-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -685,7 +717,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=ach-gateway,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=ach-gateway,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -726,7 +760,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=sweep-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=sweep-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -767,7 +803,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=wallet-balance-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=wallet-balance-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -808,7 +846,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=settlement-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=settlement-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -849,7 +889,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=notification-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=notification-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}
@@ -890,7 +932,9 @@ spec:
           env:
             - name: K8S_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=fakeco,k8s.deployment.name=market-data-service,k8s.pod.name=$(K8S_POD_NAME)"}
+            - name: K8S_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: OTEL_RESOURCE_ATTRIBUTES, value: "k8s.namespace.name=$(K8S_NAMESPACE),k8s.deployment.name=market-data-service,k8s.pod.name=$(K8S_POD_NAME)"}
           ports: [{containerPort: 8080}]
           readinessProbe:
             httpGet: {path: /healthz, port: 8080}

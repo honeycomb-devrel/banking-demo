@@ -1,0 +1,28 @@
+{
+  "name": "devrel-banking-demo-infra",
+  "version": "1.0.0",
+  "description": "Pulumi program for the prod deploy of the demo system (devrel-banking-demo) on the devrel EKS cluster",
+  "main": "index.ts",
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "tsc --noEmit && mocha"
+  },
+  "dependencies": {
+    "@pulumi/aws": "^6.0.0",
+    "@pulumi/docker-build": "^0.0.22",
+    "@pulumi/kubernetes": "^4.0.0",
+    "@pulumi/pulumi": "^3.258.0",
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/chai": "^4.3.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/mocha": "^10.0.0",
+    "@types/node": "^20.0.0",
+    "chai": "^4.3.0",
+    "mocha": "^10.0.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.0.0"
+  }
+}

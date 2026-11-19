@@ -18,7 +18,9 @@ It makes the same telemetry as the generators in this repository (`concierge/`),
 | `browser-loadgen/` | The browser load generator: headless Chromium, Firefox and WebKit that use the web app (Playwright). |
 | `web/` | The React app and its nginx image (`README.md` there lists routes and decisions). |
 | `android/` | The native Android app (sign-in, customer home, Concierge chat, staff overviews) with the OpenTelemetry Android agent; it uses the web pod's `/api` and `/otlp`. `README.md` there lists the telemetry. |
-| `k8s/` | Manifests for namespace `fakeco`. `services.generated.yaml` is written by `scripts/render_services.py`. |
+| `k8s/` | Manifests (namespace `fakeco` on the Box). `services.generated.yaml` is written by `scripts/render_services.py`. |
+| `k8s-prod/` | The prod overlay of `k8s/`: what the shared EKS cluster needs (namespace `devrel-banking-demo`, no storage). |
+| `infra/` | The prod deploy (Pulumi project `devrel-banking-demo`). Its `README.md` is the runbook. |
 | `scripts/` | Build, deploy, keys and local run. |
 
 ## People
@@ -32,6 +34,17 @@ There are no passwords. The sign-in page lists everyone; each browser tab keeps 
 
 ## Run it on Kubernetes
 
+There are two targets:
+
+| Target | Where | Deploy | Namespace |
+| --- | --- | --- | --- |
+| **dev** | The Amp Box `kenrimple/k8s-box` (k3s) | `scripts/deploy-to-box.sh` (below) | `fakeco` |
+| **prod** | The devrel EKS cluster, `https://devrel-banking-demo.devrel.hny.wtf`, public like the Box | `pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod` in `infra/` (see `infra/README.md`) | `devrel-banking-demo` |
+
+Both run the same manifests (`k8s/`); prod adds the overlay `k8s-prod/`. Each sends to its own Honeycomb environment.
+
+### dev: the Box
+
 ```sh
 DOCKER="sudo docker" demo-system/scripts/build-images.sh     # builds the three images into demo-system/.build/
 demo-system/scripts/deploy-to-box.sh [namespace/box]         # default kenrimple/k8s-box; --no-images applies only the manifests
@@ -44,6 +57,8 @@ Python services take about 4 minutes to start. For another cluster: push the thr
 The web Service is a NodePort on 30080. On `kenrimple/k8s-box` the Box deployment `otel-demo` forwards its public URL to that port.
 
 ## Honeycomb keys
+
+This section is about dev, the Box. In prod, Pulumi writes the Secret from the ESC environment, with the same checks (`infra/README.md`).
 
 All services, the load generator and the browser send OTLP to the `otel-collector` Deployment, and only the collector holds the ingest key.
 Until a key is set, the collector counts what it gets and drops it.
