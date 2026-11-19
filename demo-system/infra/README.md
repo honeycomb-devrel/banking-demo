@@ -8,7 +8,7 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
 | Where | What |
 | --- | --- |
 | Pulumi | Stack `honeycomb-devrel/devrel-banking-demo/prod` (org/project/stack). Only a prod stack exists. |
-| ESC | Environment `honeycomb-devrel/devrel-banking-demo/prod-aws`: the keys and the password. |
+| ESC | Environment `honeycomb-devrel/devrel-banking-demo/prod-aws`: the Honeycomb keys. |
 | AWS | Account `657166037864` (`really-devrel-sandbox`), region eu-west-1. The cluster comes from the stack `honeycomb-devrel/infra-aws/prod`. |
 | ECR | `devrel-banking-demo-services`, `-web` and `-browser-loadgen`. Each keeps its last 10 images. |
 | Kubernetes | Namespace `devrel-banking-demo`. The manifests are `demo-system/k8s` plus the overlay `demo-system/k8s-prod`. |
@@ -16,14 +16,10 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
 ## What it creates
 
 1. **Images.** The three images, built for linux/amd64 on your machine and pushed to ECR. The pods use them by digest.
-2. **Namespace and Secrets.**
-   - The Namespace.
-   - The Secret `honeycomb`, after the checks below.
-   - The Secret `web-basic-auth`: the bcrypt hash of the password, never the password.
+2. **Namespace and Secret.** The Namespace, and the Secret `honeycomb` after the checks below.
 3. **Manifests.** `kubectl kustomize ../k8s-prod`, with the ECR images in place. The prod overlay changes these things from the Box:
    - Postgres keeps its data in the pod (the cluster has no EBS storage driver) and seeds itself.
-   - Web is a ClusterIP Service and asks for the password on port 8080.
-   - `browser-loadgen` uses port 8081 inside the cluster, which never asks for the password.
+   - Web is a ClusterIP Service behind the ALB, with no NodePort.
    - The cluster-wide collector RBAC objects are named `devrel-banking-demo-otel-collector`.
    - The kubelet TLS check is off, because EKS kubelets have self-signed certificates.
    - The services use rolling updates.
@@ -46,10 +42,10 @@ Dogfood (the prod environment has the same name). Like `scripts/set-honeycomb-ke
 The stack outputs `honeycombEnvironment` and `dogfoodEnvironment` show where the data goes. No key is ever printed.
 Without `dogfoodIngestKey` only the prod environment gets data.
 
-### The password
+### Access
 
-The web app asks for one shared password: user `demo`, password `demoPassword` from ESC. `/healthz` never asks.
-Inside the app, people still pick who they are on the sign-in page.
+The site is public, like takeout's and the Box. There are no passwords: people pick who they are on the sign-in page.
+Anyone with the URL can use the Operations pages (stories, faults, the load generator) and send telemetry through `/otlp`.
 
 ## Before the first deploy
 
@@ -70,7 +66,6 @@ pulumi env set $E pulumiConfig.honeycombIngestKey '...' --secret
 pulumi env set $E pulumiConfig.honeycombConfigurationKey '...' --secret
 pulumi env set $E pulumiConfig.dogfoodIngestKey '...' --secret
 pulumi env set $E pulumiConfig.dogfoodConfigurationKey '...' --secret
-pulumi env set $E pulumiConfig.demoPassword '...' --secret
 ```
 
 3. Create the stack once: `pulumi stack init honeycomb-devrel/devrel-banking-demo/prod`. Always pass the full org/project/stack name: a shorter one can resolve to another org or project (takeout ran into that).
@@ -98,19 +93,14 @@ kubectl -n devrel-banking-demo get pods
 The README of `demo-system` covers the commands that work on any cluster, such as starting again with fresh data and stopping the load generator. Use namespace
 `devrel-banking-demo` instead of `fakeco`. In prod, `pulumi up` sets the load generator replicas back to the manifests' value.
 
-## Rotate the password or a key
+## Rotate a key
 
 ```sh
-pulumi env set honeycomb-devrel/devrel-banking-demo/prod-aws pulumiConfig.demoPassword '<new password>' --secret
+pulumi env set honeycomb-devrel/devrel-banking-demo/prod-aws pulumiConfig.honeycombIngestKey '<new key>' --secret
 pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod
 ```
 
-Only the Secret changes, and the pods that read it restart:
-
-- **Password:** the web pod restarts, in about 30 s. Browsers ask for the new password.
-- **Key:** `otel-collector` and `concierge-api` restart.
-
-To read the password: `pulumi env get honeycomb-devrel/devrel-banking-demo/prod-aws --show-secrets`.
+Only the Secret changes, and `otel-collector` and `concierge-api` restart to read it.
 
 ## Take it down
 

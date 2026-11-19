@@ -3,7 +3,6 @@ import * as pulumi from "@pulumi/pulumi";
 import { createClusterProvider } from "./src/cluster";
 import { createImages, LocalImage } from "./src/images";
 import { honeycombSecret } from "./src/honeycomb";
-import { htpasswdLine } from "./src/password";
 import { prodManifests, renderOverlay } from "./src/manifests";
 import { createApp } from "./src/app";
 
@@ -24,12 +23,10 @@ const hc = pulumi
   .apply(([ingestKey, configurationKey, dogfoodIngestKey, dogfoodConfigurationKey]) =>
     honeycombSecret({ ingestKey, configurationKey, dogfoodIngestKey, dogfoodConfigurationKey }, fetch),
   );
-const htpasswd = config.requireSecret("demoPassword").apply((p) => `${htpasswdLine(p)}\n`);
 
-// Hashes of the Secrets, so a changed key or password restarts the pods that read it. They show only that something changed.
-const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 16);
-const checksums = pulumi.unsecret(
-  pulumi.all([hc.data, htpasswd]).apply(([data, h]) => ({ honeycomb: sha(JSON.stringify(data)), basicAuth: sha(h) })),
+// A hash of the Secret, so a changed key restarts the pods that read it. It shows only that something changed.
+const honeycombChecksum = pulumi.unsecret(
+  hc.data.apply((data) => crypto.createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16)),
 );
 
 const cluster = createClusterProvider();
@@ -41,10 +38,9 @@ const app = createApp({
   hostname,
   certificateArn: config.require("certificateArn"),
   honeycombSecretData: hc.data,
-  htpasswd,
   objects: pulumi
-    .all([pulumi.all(images.refs), checksums])
-    .apply(([refs, sums]) => prodManifests(overlay, { images: refs as Record<LocalImage, string>, checksums: sums })),
+    .all([pulumi.all(images.refs), honeycombChecksum])
+    .apply(([refs, sum]) => prodManifests(overlay, { images: refs as Record<LocalImage, string>, honeycombChecksum: sum })),
   k8sProvider: cluster.k8sProvider,
 });
 

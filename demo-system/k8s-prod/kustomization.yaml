@@ -1,6 +1,6 @@
 # The prod deploy (devrel-banking-demo on the devrel EKS cluster): demo-system/k8s with the changes a shared cluster needs.
 # Do not apply it by hand: demo-system/infra (Pulumi) renders it with `kubectl kustomize`, puts in the ECR image digests and applies it.
-# What Pulumi adds itself: the Namespace, the Secrets `honeycomb` and `web-basic-auth`, and the ALB Ingress.
+# What Pulumi adds itself: the Namespace, the Secret `honeycomb`, and the ALB Ingress.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: devrel-banking-demo
@@ -90,7 +90,7 @@ patches:
       spec:
         strategy: {type: RollingUpdate}
 
-  # The ALB reaches web on 8080, which asks for the shared password; 8081 never asks and is for the browser load generator.
+  # The ALB reaches web through its Ingress; a NodePort could clash with another tenant's.
   - target: {kind: Service, name: web}
     patch: |-
       apiVersion: v1
@@ -99,25 +99,7 @@ patches:
       spec:
         type: ClusterIP
         ports:
-          - {name: http, port: 8080, targetPort: 8080, nodePort: null}
-          - {name: internal, port: 8081, targetPort: 8081}
-  - target: {kind: Deployment, name: web}
-    patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata: {name: web}
-      spec:
-        template:
-          spec:
-            containers:
-              - name: web
-                env:
-                  - {name: BASIC_AUTH, value: devrel-banking-demo}
-                volumeMounts:
-                  - {name: basic-auth, mountPath: /etc/nginx/auth, readOnly: true}
-            volumes:
-              - name: basic-auth
-                secret: {secretName: web-basic-auth}
+          - {port: 8080, targetPort: 8080, nodePort: null}
   - target: {kind: Deployment, name: browser-loadgen}
     patch: |-
       apiVersion: apps/v1
@@ -128,8 +110,6 @@ patches:
           spec:
             containers:
               - name: browser-loadgen
-                env:
-                  - {name: WEB_URL, value: "http://web:8081"}
                 resources:
                   requests: {cpu: "1", memory: 768Mi}   # 1.05 CPU p95 on the Box
 

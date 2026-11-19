@@ -19,7 +19,7 @@ It makes the same telemetry as the generators in this repository (`concierge/`),
 | `web/` | The React app and its nginx image (`README.md` there lists routes and decisions). |
 | `android/` | The native Android app (sign-in, customer home, Concierge chat, staff overviews) with the OpenTelemetry Android agent; it uses the web pod's `/api` and `/otlp`. `README.md` there lists the telemetry. |
 | `k8s/` | Manifests (namespace `fakeco` on the Box). `services.generated.yaml` is written by `scripts/render_services.py`. |
-| `k8s-prod/` | The prod overlay of `k8s/`: what the shared EKS cluster needs (namespace `devrel-banking-demo`, password, no storage). |
+| `k8s-prod/` | The prod overlay of `k8s/`: what the shared EKS cluster needs (namespace `devrel-banking-demo`, no storage). |
 | `infra/` | The prod deploy (Pulumi project `devrel-banking-demo`). Its `README.md` is the runbook. |
 | `scripts/` | Build, deploy, keys and local run. |
 
@@ -39,7 +39,7 @@ There are two targets:
 | Target | Where | Deploy | Namespace |
 | --- | --- | --- | --- |
 | **dev** | The Amp Box `kenrimple/k8s-box` (k3s) | `scripts/deploy-to-box.sh` (below) | `fakeco` |
-| **prod** | The devrel EKS cluster, `https://devrel-banking-demo.devrel.hny.wtf`, behind a shared password | `pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod` in `infra/` (see `infra/README.md`) | `devrel-banking-demo` |
+| **prod** | The devrel EKS cluster, `https://devrel-banking-demo.devrel.hny.wtf`, public like the Box | `pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod` in `infra/` (see `infra/README.md`) | `devrel-banking-demo` |
 
 Both run the same manifests (`k8s/`); prod adds the overlay `k8s-prod/`. Each sends to its own Honeycomb environment.
 

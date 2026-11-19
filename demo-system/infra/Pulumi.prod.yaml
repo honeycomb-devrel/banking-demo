@@ -3,7 +3,6 @@
 #   honeycombConfigurationKey  (secret) the same environment: "View trace" links and story markers
 #   dogfoodIngestKey           (secret, optional) banking-demo in the Honeycomb US Dogfood team devrel-demo: a copy of everything
 #   dogfoodConfigurationKey    (secret, optional) the same Dogfood environment: story markers there too
-#   demoPassword               (secret) the shared password of the web app (user "demo")
 environment:
   - devrel-banking-demo/prod-aws
 config:

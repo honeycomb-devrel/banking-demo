@@ -12,7 +12,6 @@ describe("createApp", () => {
     hostname: "devrel-banking-demo.devrel.hny.wtf",
     certificateArn: "arn:aws:acm:eu-west-1:657166037864:certificate/test",
     honeycombSecretData: { COLLECTOR_CONFIG: "honeycomb-dogfood", HONEYCOMB_INGEST_KEY: "ik" },
-    htpasswd: "demo:$2b$10$x\n",
     objects: [],
     k8sProvider,
   };
@@ -21,12 +20,10 @@ describe("createApp", () => {
     res = createApp(base);
   });
 
-  it("puts the Secrets the manifests read, under the names they read, in the namespace", async () => {
+  it("puts the Secret the manifests read, under the name they read, in the namespace", async () => {
     expect(await valueOf(res.namespace.metadata.name)).to.equal("devrel-banking-demo");
     expect(await valueOf(res.honeycombSecret.metadata.name)).to.equal("honeycomb");
     expect(await valueOf(res.honeycombSecret.metadata.namespace)).to.equal("devrel-banking-demo");
-    expect(await valueOf(res.basicAuthSecret.metadata.name)).to.equal("web-basic-auth");
-    expect(await valueOf(res.basicAuthSecret.stringData)).to.deep.equal({ htpasswd: "demo:$2b$10$x\n" });
   });
 
   it("fronts web:8080 with an internet-facing ALB of its own group, with TLS, /healthz checks and a 120 s idle timeout", async () => {
