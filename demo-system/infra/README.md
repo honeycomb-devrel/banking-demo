@@ -7,7 +7,7 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
 
 | Where | What |
 | --- | --- |
-| Pulumi | Project `devrel-banking-demo`, stack `honeycomb-devrel/prod` (org `honeycomb-devrel`). Only a prod stack exists. |
+| Pulumi | Stack `honeycomb-devrel/devrel-banking-demo/prod` (org/project/stack). Only a prod stack exists. |
 | ESC | Environment `honeycomb-devrel/devrel-banking-demo/prod-aws`: the keys and the password. |
 | AWS | Account `657166037864` (`really-devrel-sandbox`), region eu-west-1. The cluster comes from the stack `honeycomb-devrel/infra-aws/prod`. |
 | ECR | `devrel-banking-demo-services`, `-web` and `-browser-loadgen`. Each keeps its last 10 images. |
@@ -73,7 +73,7 @@ pulumi env set $E pulumiConfig.dogfoodConfigurationKey '...' --secret
 pulumi env set $E pulumiConfig.demoPassword '...' --secret
 ```
 
-3. Create the stack once: `pulumi stack init honeycomb-devrel/prod`. Always pass the full name. A bare `prod` can resolve to another org; takeout ran into that.
+3. Create the stack once: `pulumi stack init honeycomb-devrel/devrel-banking-demo/prod`. Always pass the full org/project/stack name: a shorter one can resolve to another org or project (takeout ran into that).
 
 ## Deploy
 
@@ -81,8 +81,8 @@ pulumi env set $E pulumiConfig.demoPassword '...' --secret
 cd demo-system/infra
 npm ci
 npm test                                                # no network, no AWS: key checks, the rendered overlay, the Ingress
-pulumi preview --stack honeycomb-devrel/prod
-pulumi up --stack honeycomb-devrel/prod                 # a person runs this, after reading the preview
+pulumi preview --stack honeycomb-devrel/devrel-banking-demo/prod
+pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod                 # a person runs this, after reading the preview
 ```
 
 The first `up` takes a while. It builds and pushes about 1 GB of images (most of it the browsers), and the 22 services start after Postgres has seeded.
@@ -90,7 +90,7 @@ The first `up` takes a while. It builds and pushes about 1 GB of images (most of
 Afterwards:
 
 ```sh
-pulumi stack output --stack honeycomb-devrel/prod       # url, honeycombEnvironment, dogfoodEnvironment, ecrRepoUrls
+pulumi stack output --stack honeycomb-devrel/devrel-banking-demo/prod       # url, honeycombEnvironment, dogfoodEnvironment, ecrRepoUrls
 aws eks update-kubeconfig --region eu-west-1 --name "$(pulumi stack output clusterName --stack honeycomb-devrel/infra-aws/prod)"
 kubectl -n devrel-banking-demo get pods
 ```
@@ -102,7 +102,7 @@ The README of `demo-system` covers the commands that work on any cluster, such a
 
 ```sh
 pulumi env set honeycomb-devrel/devrel-banking-demo/prod-aws pulumiConfig.demoPassword '<new password>' --secret
-pulumi up --stack honeycomb-devrel/prod
+pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod
 ```
 
 Only the Secret changes, and the pods that read it restart:
@@ -114,5 +114,5 @@ To read the password: `pulumi env get honeycomb-devrel/devrel-banking-demo/prod-
 
 ## Take it down
 
-`pulumi destroy --stack honeycomb-devrel/prod` deletes the namespace, the ALB, the DNS record and the ECR repositories.
+`pulumi destroy --stack honeycomb-devrel/devrel-banking-demo/prod` deletes the namespace, the ALB, the DNS record and the ECR repositories.
 The Box is not affected.

@@ -39,7 +39,7 @@ There are two targets:
 | Target | Where | Deploy | Namespace |
 | --- | --- | --- | --- |
 | **dev** | The Amp Box `kenrimple/k8s-box` (k3s) | `scripts/deploy-to-box.sh` (below) | `fakeco` |
-| **prod** | The devrel EKS cluster, `https://devrel-banking-demo.devrel.hny.wtf`, behind a shared password | `pulumi up` in `infra/` (see `infra/README.md`) | `devrel-banking-demo` |
+| **prod** | The devrel EKS cluster, `https://devrel-banking-demo.devrel.hny.wtf`, behind a shared password | `pulumi up --stack honeycomb-devrel/devrel-banking-demo/prod` in `infra/` (see `infra/README.md`) | `devrel-banking-demo` |
 
 Both run the same manifests (`k8s/`); prod adds the overlay `k8s-prod/`. Each sends to its own Honeycomb environment.
 
