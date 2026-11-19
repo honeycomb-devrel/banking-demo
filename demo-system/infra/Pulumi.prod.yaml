@@ -1,7 +1,7 @@
 # The secrets come from the ESC environment honeycomb-devrel/devrel-banking-demo/prod-aws (pulumiConfig):
 #   honeycombIngestKey         (secret) the prod Honeycomb environment: every trace, log and metric
 #   honeycombConfigurationKey  (secret) the same environment: "View trace" links and story markers
-#   dogfoodIngestKey           (secret, optional) Empire of Software in Honeycomb US Dogfood: a copy of everything
+#   dogfoodIngestKey           (secret, optional) banking-demo in the Honeycomb US Dogfood team devrel-demo: a copy of everything
 #   dogfoodConfigurationKey    (secret, optional) the same Dogfood environment: story markers there too
 #   demoPassword               (secret) the shared password of the web app (user "demo")
 environment:

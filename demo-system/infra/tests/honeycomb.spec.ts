@@ -27,9 +27,9 @@ async function rejection(p: Promise<unknown>): Promise<string> {
 
 describe("honeycombSecret", () => {
   it("writes both destinations when Dogfood keys are given, with the region the keys belong to", async () => {
-    const hc = fakeHoneycomb({ ik: [EU, "Banking-Prod"], ck: [EU, "banking-prod"], dk: [DOGFOOD_URL, "empire-of-software"], dc: [DOGFOOD_URL, "empire-of-software"] });
+    const hc = fakeHoneycomb({ ik: [EU, "Banking-Prod"], ck: [EU, "banking-prod"], dk: [DOGFOOD_URL, "banking-demo-dogfood"], dc: [DOGFOOD_URL, "banking-demo-dogfood"] });
     const s = await honeycombSecret({ ingestKey: "ik", configurationKey: "ck", dogfoodIngestKey: "dk", dogfoodConfigurationKey: "dc" }, hc.fetchFn);
-    expect(s.targets).to.deep.equal({ environment: "banking-prod", apiUrl: EU, dogfoodEnvironment: "empire-of-software" });
+    expect(s.targets).to.deep.equal({ environment: "banking-prod", apiUrl: EU, dogfoodEnvironment: "banking-demo-dogfood" });
     expect(s.data).to.deep.equal({
       COLLECTOR_CONFIG: "honeycomb-dogfood",
       HONEYCOMB_API_URL: EU,
@@ -70,12 +70,12 @@ describe("honeycombSecret", () => {
   });
 
   it("asks only Dogfood about the Dogfood key, so a production key given as one is refused", async () => {
-    const hc = fakeHoneycomb({ ik: [US, "banking-prod"], ck: [US, "banking-prod"], dk: [US, "empire-of-software"] });
+    const hc = fakeHoneycomb({ ik: [US, "banking-prod"], ck: [US, "banking-prod"], dk: [US, "banking-demo-dogfood"] });
     expect(await rejection(honeycombSecret({ ingestKey: "ik", configurationKey: "ck", dogfoodIngestKey: "dk" }, hc.fetchFn))).to.match(/does not accept dogfoodIngestKey/);
   });
 
   it("refuses a Dogfood configuration key without the Dogfood ingest key", async () => {
-    const hc = fakeHoneycomb({ ik: [US, "banking-prod"], ck: [US, "banking-prod"], dc: [DOGFOOD_URL, "empire-of-software"] });
+    const hc = fakeHoneycomb({ ik: [US, "banking-prod"], ck: [US, "banking-prod"], dc: [DOGFOOD_URL, "banking-demo-dogfood"] });
     expect(await rejection(honeycombSecret({ ingestKey: "ik", configurationKey: "ck", dogfoodConfigurationKey: "dc" }, hc.fetchFn))).to.match(/needs dogfoodIngestKey/);
   });
 

@@ -36,8 +36,8 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
 
 ### Honeycomb
 
-The collector sends everything to the **prod Honeycomb environment**, and a copy to **Empire of Software** in Honeycomb US
-Dogfood. Like `scripts/set-honeycomb-keys.sh`, the deploy first asks Honeycomb (`/1/auth`) which environment each key belongs to. It stops when:
+The collector sends everything to the **prod Honeycomb environment**, and a copy to the environment **`banking-demo` of the team `devrel-demo`** in Honeycomb US
+Dogfood (the prod environment has the same name). Like `scripts/set-honeycomb-keys.sh`, the deploy first asks Honeycomb (`/1/auth`) which environment each key belongs to. It stops when:
 
 - a key belongs to `trading-system-app`;
 - the ingest and configuration key are not of one environment;
