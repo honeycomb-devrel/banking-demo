@@ -1,0 +1,48 @@
+# Prod only: a copy of every trace, log and metric, as OTLP JSON, to S3. The collector loads s3.yaml after its Honeycomb
+# configuration (a second --config), which adds the exporter and three pipelines and leaves the Honeycomb pipelines as they are.
+# Pulumi (demo-system/infra) sets S3_EXPORT_BUCKET, S3_EXPORT_REGION and S3_EXPORT_PREFIX from its config and gives the
+# ServiceAccount below, through EKS Pod Identity, a role that may only write under that prefix.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-s3
+data:
+  s3.yaml: |
+    processors:
+      # one object per batch: bigger and fewer than the Honeycomb batches
+      batch/s3:
+        timeout: 30s
+        send_batch_size: 8192
+        send_batch_max_size: 8192
+    exporters:
+      awss3:
+        s3uploader:
+          region: ${env:S3_EXPORT_REGION}
+          s3_bucket: ${env:S3_EXPORT_BUCKET}
+          s3_prefix: ${env:S3_EXPORT_PREFIX}
+        marshaler: otlp_json
+        timeout: 30s
+        # its own queue: when S3 is slow or refuses, Honeycomb still gets everything and the services see no errors
+        sending_queue:
+          enabled: true
+          queue_size: 20
+    service:
+      pipelines:
+        traces/s3:
+          receivers: [otlp]
+          processors: [memory_limiter, batch/s3]
+          exporters: [awss3]
+        logs/s3:
+          receivers: [otlp]
+          processors: [memory_limiter, batch/s3]
+          exporters: [awss3]
+        metrics/s3:
+          receivers: [otlp, k8s_cluster]
+          processors: [memory_limiter, k8s_attributes, transform/service-name, batch/s3]
+          exporters: [awss3]
+---
+# The collector's own ServiceAccount, so that only it gets the S3 role (the node agents keep `otel-collector`).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector-s3

@@ -25,6 +25,7 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
    - The services use rolling updates.
    - Postgres and `browser-loadgen` request what they use (measured on the Box).
    - `FAKECO_ENV` is `prod`.
+   - The collector runs the contrib image, with its own ServiceAccount `otel-collector-s3`, and also copies everything to S3 (below).
 4. **Ingress.**
    - An internet-facing ALB in its own group, `devrel-banking-demo`, with the existing `*.devrel.hny.wtf` certificate.
    - Health checks on `/healthz`; the idle timeout is 120 s.
@@ -41,6 +42,18 @@ Dogfood (the prod environment has the same name). Like `scripts/set-honeycomb-ke
 
 The stack outputs `honeycombEnvironment` and `dogfoodEnvironment` show where the data goes. No key is ever printed.
 Without `dogfoodIngestKey` only the prod environment gets data.
+
+### S3
+
+The collector also writes every trace, log and metric, as OTLP JSON (`.json`, the format takeout-telemetry's packer reads), to
+`s3://devrel-takeout-telemetry/devrel-ai-in-finance-demo/year=…/month=…/day=…/hour=…/minute=…/` (us-east-1). The config keys
+`s3ExportBucket`, `s3ExportRegion` and `s3ExportPrefix` in `Pulumi.prod.yaml` set the destination, and
+`demo-system/k8s-prod/collector-s3.yaml` has the exporter. The S3 copy has its own pipelines and queue, so when S3 fails,
+Honeycomb still gets everything.
+
+The stack creates an IAM role that may only `s3:PutObject` under the prefix (output `s3ExportRoleArn`). It binds the role
+to `otel-collector-s3` with an EKS Pod Identity association, so no AWS keys are stored anywhere. A bucket in another
+account, or one encrypted with SSE-KMS, also needs a bucket policy or a KMS key grant for that role.
 
 ### Access
 

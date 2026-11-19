@@ -16,3 +16,9 @@ config:
   # The existing wildcard certificate of the devrel domain in ACM eu-west-1, the one takeout-telemetry's ALB uses
   # (its ESC environment takeout-telemetry/prod-aws holds it as certificateArn). Nothing creates or manages it here.
   devrel-banking-demo:certificateArn: arn:aws:acm:eu-west-1:657166037864:certificate/30c18e4d-02ed-4afe-9e4d-d0a9bfce80f1
+  # The collector copies every trace, log and metric (OTLP JSON) to s3://<bucket>/<prefix>/ (demo-system/k8s-prod/collector-s3.yaml).
+  # The collector's role (output s3ExportRoleArn) may only put objects under the prefix. A bucket in another account would
+  # also need a bucket policy that lets that role put objects.
+  devrel-banking-demo:s3ExportBucket: devrel-takeout-telemetry
+  devrel-banking-demo:s3ExportRegion: us-east-1
+  devrel-banking-demo:s3ExportPrefix: devrel-ai-in-finance-demo
