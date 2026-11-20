@@ -87,11 +87,12 @@ def build():
             evals.emit(body.conversation_id, body.message, history, res, {"app.prompt.version": version, "app.customer.id": c.id})
             return {"answer": res.answer, "cards": res.cards, "outcome": res.outcome, "tool_calls": res.calls, "trace_id": f"{res.span_context.trace_id:032x}"}
     else:
-        agent = tools.specialist(service)
 
         @app.post("/v1/ask")
         async def ask(body: Ask, request: Request):
             started = []
+            # the flag bulk_asset_positions is read per request: PortfolioSpecialist has the bulk position tool instead of the per-asset one
+            agent = tools.specialist(service, bulk=await faults.get("bulk_asset_positions") is not None)
             run = loop.run(agent, [{"role": "user", "content": body.question}], _base(body.conversation_id, body.customer), on_start=started.append)
             if agent.name == "PortfolioSpecialist" and policies.intent(body.question)[0] == "valuation":
                 # a valuation run, as in a real agent server: when the caller hangs up (the customer gave up, or the Concierge stopped waiting), the run

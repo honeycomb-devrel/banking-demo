@@ -7,7 +7,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from fakeco import db, model, telemetry
+from fakeco import db, faults, model, telemetry
 from fakeco.agents import service, tools
 from fakeco.agents.loop import ToolResult
 
@@ -25,6 +25,10 @@ def test_valuation_runs_outlive_a_caller_that_hangs_up_and_other_runs_do_not(mon
         pass
     monkeypatch.setattr(db, "open_pool", nothing)
     monkeypatch.setattr(db, "close_pool", nothing)
+
+    async def no_flags(name):
+        return None
+    monkeypatch.setattr(faults, "get", no_flags)
 
     async def create(agent, system, messages, tools_, decide, **kw):   # four valuation cycles of .2 s, then the answer
         n = sum(1 for m in messages if m["role"] == "assistant")

@@ -21,6 +21,8 @@ TOOLS = {
     "get_portfolio_breakdown": _t("get_portfolio_breakdown", "The customer's positions, for a breakdown by asset class."),
     "list_assets": _t("list_assets", "The ids, symbols and names of the assets in an account.", {"account_id": STR}, ["account_id"]),
     "get_asset_valuation": _t("get_asset_valuation", "The current valuation of one asset, with its recent daily closes.", {"account_id": STR, "asset_id": STR}, ["account_id", "asset_id"]),
+    "get_asset_positions": _t("get_asset_positions", "The positions of many assets of an account in one call. Give the asset names (symbols); returns each asset name and its position, the value held, and nothing else.",
+                              {"account_id": STR, "assets": {"type": "array", "items": STR}}, ["account_id", "assets"]),
     "list_pending_trades": _t("list_pending_trades", "The customer's pending trades."),
     "propose_trade_change": _t("propose_trade_change", "Propose a new quantity for a pending trade. Changes nothing until it is applied.", {"trade_id": STR, "quantity": INT}, ["trade_id", "quantity"]),
     "apply_trade_change": _t("apply_trade_change", "Apply the proposed change of a pending trade and send the trade to the back office. Returns a ticket.", {"trade_id": STR}, ["trade_id"]),
@@ -52,6 +54,8 @@ SYSTEM = {
                  "and send it every chip answer and the confirmation too. When a customer asks where a ticket, a trade, a transfer or a rebalance stands, ask the ticket specialist, "
                  "and give it the ticket id from the conversation.",
 }
+# PortfolioSpecialist's prompt while the flag bulk_asset_positions is on: the last sentence is the only change
+BULK_PORTFOLIO_SYSTEM = SYSTEM["PortfolioSpecialist"].replace("get_asset_valuation values one asset at a time.", "get_asset_positions returns the position of many assets, by name, in one call.")
 # The prompt change of the story "prompt-change-lowers-quality": one added sentence, and the Concierge stops asking the portfolio specialist.
 PROMPT_VERSION, REGRESSED_PROMPT_VERSION = "v41", "v42"
 REGRESSED_SENTENCE = " Answer portfolio questions yourself when you can, to save the customer a wait."
@@ -65,6 +69,8 @@ def _request(name, a):
         return "portfolio-service", "GET", f"/v1/accounts/{a['account_id']}/assets", "/v1/accounts/{account_id}/assets", None, None
     if name == "get_asset_valuation":
         return "portfolio-service", "GET", f"/v1/accounts/{a['account_id']}/assets/{a['asset_id']}/valuation", "/v1/accounts/{account_id}/assets/{asset_id}/valuation", None, None
+    if name == "get_asset_positions":
+        return "portfolio-service", "POST", f"/v1/accounts/{a['account_id']}/positions", "/v1/accounts/{account_id}/positions", {"assets": a["assets"]}, None
     if name == "propose_rebalance":
         return "portfolio-service", "POST", "/v1/rebalance/proposals", "/v1/rebalance/proposals", {"risk": a["risk"], "horizon": a["horizon"], "leave_alone": a.get("leave_alone")}, None
     if name == "apply_rebalance":
@@ -116,9 +122,13 @@ def portfolio_after_tools(name, r):
     return ToolResult(jd(summary), data=summary, cards=[{"type": "allocation", "items": summary["allocation"]}] if summary["allocation"] else [])
 
 
-def specialist(service):
+def specialist(service, bulk=False):
+    """The agent of a specialist service. bulk: the flag bulk_asset_positions is on, so PortfolioSpecialist has the one bulk tool where it had the per-asset one."""
     name, _, _, tool_names = SPECIALISTS[service]
-    return Agent(name, SYSTEM[name], [TOOLS[t] for t in tool_names], backend, portfolio_after_tools if name == "PortfolioSpecialist" else None)
+    system = SYSTEM[name]
+    if bulk and name == "PortfolioSpecialist":
+        tool_names, system = ["get_asset_positions" if t == "get_asset_valuation" else t for t in tool_names], BULK_PORTFOLIO_SYSTEM
+    return Agent(name, system, [TOOLS[t] for t in tool_names], backend, portfolio_after_tools if name == "PortfolioSpecialist" else None)
 
 
 def concierge(conversation_id, customer):

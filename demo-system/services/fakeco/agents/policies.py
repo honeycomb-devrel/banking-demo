@@ -12,7 +12,7 @@ CONFIRM_NOTE = re.compile(r"\[card confirm kind=(\w+) ref=([^\]]*)\]")
 TICKET_NOTE = re.compile(r"\[card ticket id=(TKT-[0-9A-F]+) kind=(\w+)\]")
 ASK = {"portfolio": "ask_portfolio_specialist", "trades": "ask_trades_specialist", "transfers": "ask_transfers_specialist", "rebalance": "ask_rebalance_specialist",
        "ticket": "ask_ticket_specialist"}
-WHAT = {"get_portfolio_breakdown": "load your portfolio", "list_assets": "value your assets", "get_asset_valuation": "value your assets", "list_pending_trades": "load your pending trades",
+WHAT = {"get_portfolio_breakdown": "load your portfolio", "list_assets": "value your assets", "get_asset_valuation": "value your assets", "get_asset_positions": "value your assets", "list_pending_trades": "load your pending trades",
         "propose_trade_change": "change that trade", "apply_trade_change": "apply that change", "propose_transfer": "prepare that transfer", "apply_transfer": "submit that transfer",
         "propose_rebalance": "build a rebalance plan", "apply_rebalance": "apply the rebalance", "check_ticket": "check your ticket"}
 VALUATION_BATCH = 10   # valuations the model asks for in one request
@@ -243,6 +243,11 @@ def portfolio_specialist(system, messages, tools):
         if not done:
             return [call("list_assets", account_id=account)]
         assets = json.loads(done[0]["result"])["assets"]
+        if "get_asset_positions" in {t["name"] for t in tools}:   # the bulk tool: every asset name in one call, only name and position back
+            if len(done) == 1:
+                return [call("get_asset_positions", account_id=account, assets=[a["symbol"] for a in assets])]
+            total = sum(p["position"] for p in json.loads(done[1]["result"]))
+            return text(f"All {len(assets)} assets are valued. Together they are worth {money(total)}.")
         valued = {c["input"]["asset_id"] for c in done[1:]}
         todo = [a["asset_id"] for a in assets if a["asset_id"] not in valued][:VALUATION_BATCH]
         if todo:
