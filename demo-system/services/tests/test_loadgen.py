@@ -294,20 +294,22 @@ def test_transactions_are_mostly_affordable_and_a_few_are_not():
 
 
 def test_balance_events_follow_the_base_rate_and_the_factor_in_calls_of_at_most_20():
-    def events(factor, seconds):
+    def events(factor, seconds, speed):
         fake = fake_with(conversations_per_minute=0, transactions_per_minute=0)
         fake.config["surge"]["balance_events_factor"] = factor
 
         async def go():
-            async with running(fake, speed=500) as lg:
+            async with running(fake, speed=speed) as lg:
                 t0 = lg.clock.now()
                 await until(lambda: lg.clock.now() - t0 > seconds, "the time to pass")
                 elapsed = lg.clock.now() - t0
                 return sum(fake.balance_calls), max(fake.balance_calls, default=0), elapsed
         return scenario(go())
-    total, biggest, elapsed = events(300, 30)   # 4 a minute times 300 = 20 a second
+    # Ten calls of 20 take real time that the clock multiplies by its speed; at 500 a look took 5 to 13 clock
+    # seconds, so 30 seconds held only one to three looks and the uncounted last one decided the ratio.
+    total, biggest, elapsed = events(300, 30, speed=100)   # 4 a minute times 300 = 20 a second
     assert biggest == 20 and .6 < total / (20 * elapsed) < 1.4, (total, elapsed)
-    total, biggest, elapsed = events(1, 900)    # 4 a minute: 60 in 15 minutes
+    total, biggest, elapsed = events(1, 900, speed=500)    # 4 a minute: 60 in 15 minutes
     assert 40 < total < 80 and biggest <= 20, (total, elapsed)
 
 
