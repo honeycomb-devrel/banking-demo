@@ -564,6 +564,9 @@ def build():
         trace.get_current_span().set_attributes({"app.story.name": name, "app.story.minutes": length / 60})
         if config.story_markers():
             asyncio.create_task(honeycomb.marker(f"story: {s['title']}", "story", t0, t0 + length))
+        if name in config.story_build_markers():
+            # looks like a deploy-to-box.sh marker, so the audience sees "a release went out" and not which story
+            asyncio.create_task(honeycomb.marker(f"deploy {secrets.token_hex(4)[:7]}", "deploy", t0))
         return story_view(await db.fetchrow(STORY + " WHERE name = %s", name))
 
     @app.post("/api/ops/stories/{name}/stop")
@@ -587,7 +590,10 @@ def build():
                              float(body.minutes or 0) * 60, name)
         if not n:
             raise ApiError(404, "not_found", f"no fault {name}")
-        trace.get_current_span().set_attributes({"app.fault.name": name, "app.fault.active": body.active})
+        if config.fault_attributes():
+            trace.get_current_span().set_attributes({"app.fault.name": name, "app.fault.active": body.active})
+        # deliberately says nothing about which flag or which way: the audience should find the fault from the data, not from the marker
+        asyncio.create_task(honeycomb.marker("configuration change", "config", time.time()))
         return await db.fetchrow(FAULT + " WHERE name = %s", name)
 
     @app.get("/api/ops/loadgen")

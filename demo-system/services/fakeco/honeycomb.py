@@ -78,3 +78,13 @@ async def marker(message, kind, start, end=None):
             log.warning("Honeycomb (%s) did not take the marker (%s)", t[0], type(e).__name__)
             ok = False
     return ok and bool(targets)
+
+
+if __name__ == "__main__":
+    # python -m fakeco.honeycomb <type> <message> [start epoch seconds]: a marker from now (or start) to now; scripts/deploy-to-box.sh runs it in concierge-api
+    import asyncio, sys
+    logging.basicConfig()
+    kind, message, *start = sys.argv[1:]
+    now = time.time()
+    took = asyncio.run(marker(message, kind, float(start[0]) if start else now, now if start else None))
+    print("marker made" if took else "no marker (no configuration key, or Honeycomb did not take it)")

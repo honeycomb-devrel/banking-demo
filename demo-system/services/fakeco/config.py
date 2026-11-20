@@ -63,6 +63,16 @@ def story_markers():
     return os.environ.get("FAKECO_STORY_MARKERS", "on").strip().lower() != "off"
 
 
+def story_build_markers():
+    """Story names from FAKECO_STORY_BUILD_MARKERS (comma-separated): starting one of them puts a "deploy" marker in Honeycomb that looks like a release."""
+    return {s.strip() for s in os.environ.get("FAKECO_STORY_BUILD_MARKERS", "").split(",") if s.strip()}
+
+
+def fault_attributes():
+    """True when FAKECO_FAULT_ATTRIBUTES is "on": changing a fault flag then puts app.fault.name and app.fault.active on its span, which names the fault."""
+    return os.environ.get("FAKECO_FAULT_ATTRIBUTES", "off").strip().lower() == "on"
+
+
 def url(service):
     """Base URL of another service: its Kubernetes Service, or a local port when FAKECO_LOCAL=1."""
     if os.environ.get("FAKECO_LOCAL") == "1":

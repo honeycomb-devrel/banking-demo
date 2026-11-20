@@ -33,6 +33,7 @@ if [ "$IMAGES" = 1 ]; then
 fi
 
 # on a first deploy the pods already start with the new images; a restart on top would start everything twice
+DEPLOY_START=$(date +%s); DEPLOY_REV=$(git describe --always --dirty 2>/dev/null || echo unknown)
 EXISTED=0; box "$K -n fakeco get deploy concierge-api >/dev/null 2>&1" && EXISTED=1
 box "cd /home/user/workspace/$DIR && $K apply -k k8s | grep -v unchanged || true"
 box "$K -n fakeco get secret honeycomb >/dev/null 2>&1 || KUBECTL='$K' /home/user/workspace/$DIR/scripts/set-honeycomb-keys.sh --clear"
@@ -43,7 +44,12 @@ echo "waiting for the pods..."
 for _ in $(seq 60); do
   sleep 10
   not_ready=$(box "$K -n fakeco get deploy --no-headers | awk '{split(\$2, a, \"/\"); if (a[1] != a[2]) print \$1}' | tr '\n' ' '")
-  [ -z "${not_ready// /}" ] && { echo "all deployments are ready"; box "$K -n fakeco get pods --no-headers | awk '{print \$3}' | sort | uniq -c"; exit 0; }
+  if [ -z "${not_ready// /}" ]; then
+    echo "all deployments are ready"; box "$K -n fakeco get pods --no-headers | awk '{print \$3}' | sort | uniq -c"
+    # a "deploy" marker from the apply to now, with the configuration key that concierge-api holds; best effort
+    box "$K -n fakeco exec deploy/concierge-api -- python -m fakeco.honeycomb deploy 'deploy $DEPLOY_REV' $DEPLOY_START" || echo "no deploy marker" >&2
+    exit 0
+  fi
 done
 echo "not ready after 10 minutes: $not_ready" >&2
 exit 1
