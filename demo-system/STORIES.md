@@ -14,9 +14,41 @@ How the demo works:
   `concierge-web`, the load generator is `loadgen`. The Kubernetes metrics of the pods are in the dataset `fakeco-metrics`. Query "All
   datasets in this environment" when a story crosses services.
 - Story markers are off by default (`FAKECO_STORY_MARKERS`), because a marker title tells the audience what is broken. Use the time range instead.
+- Markers that give nothing away, when `concierge-api` has a configuration key (`README.md`, "Honeycomb keys"):
+  - `deploy-to-box.sh` makes a `deploy` marker, `deploy <git describe>`, at every deploy.
+  - A change on **Fault flags** makes a `config` marker, "configuration change", which does not name the flag.
+  - A story can make a `deploy` marker with a random build id, such as `deploy d39a619`, when it starts, so it looks like a release went out.
+    It is off for every story until you name the story. To add one, see "Add a story to the build markers" below.
+- The span of a fault flag change has no `app.fault.name` or `app.fault.active` unless `FAKECO_FAULT_ATTRIBUTES` in `k8s/config.yaml` is `"on"`.
 - Agent spans are `invoke_agent <Agent>`, `execute_event_loop_cycle`, `chat <model>` (the agent's model, also in `gen_ai.request.model`; set per agent with `FAKECO_AGENT_MODELS`, see "Which agent uses which model" in `README.md`) and `execute_tool <tool>`. Queue spans are
   `publish <queue>` and `process <queue>`; a `process` span is the root of its own trace, with a link to the `publish` span. Database spans are
   `<OPERATION> <table>`, such as `SELECT trades`.
+
+### Add a story to the build markers
+
+1. In `k8s/config.yaml`, add the story's name to `FAKECO_STORY_BUILD_MARKERS`, separated by commas. Use the name in parentheses in the story's
+   heading below, or the key in `STORIES` in `services/fakeco/stories.py`, not its title:
+
+   ```yaml
+   FAKECO_STORY_BUILD_MARKERS: "app-hangs-on-send,portfolio-specialist-totals-bug"
+   ```
+
+   A misspelled name is ignored without a warning. Check it against the names on the **Stories** page.
+2. Run `scripts/deploy-to-box.sh --no-images`, which applies the ConfigMap and makes a `deploy` marker of its own. The new value takes effect
+   only after `concierge-api` restarts, so then run `sudo k3s kubectl -n fakeco rollout restart deploy/concierge-api` on the Box.
+
+   To change the value on the Box without a deploy:
+
+   ```sh
+   sudo k3s kubectl -n fakeco patch configmap fakeco --type merge -p '{"data":{"FAKECO_STORY_BUILD_MARKERS":"app-hangs-on-send"}}'
+   sudo k3s kubectl -n fakeco rollout restart deploy/concierge-api
+   ```
+
+   Put the same value in `k8s/config.yaml` too, or the next deploy puts the file's value back.
+3. Start the story on the **Stories** page. A `deploy <id>` marker shows at its start time in every dataset.
+
+A build marker suits stories that a release causes: `app-hangs-on-send`, `prompt-change-lowers-quality` and `portfolio-specialist-totals-bug`.
+On any other story it is a red herring, which can be useful to show that a deploy at the same time was not the cause.
 
 ## Agent stories
 
