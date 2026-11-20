@@ -3,9 +3,9 @@ import { HONEYCOMB_CHECKSUM, prodManifests, renderOverlay } from "../src/manifes
 import { s3ExportPolicy } from "../src/s3";
 
 const REFS = {
-  "fakeco-services:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-services@sha256:aaa",
-  "fakeco-web:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-web@sha256:bbb",
-  "fakeco-browser-loadgen:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-browser-loadgen@sha256:ccc",
+  "fakeco-services:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-services:src-aaaaaaaaaaaaaaaa",
+  "fakeco-web:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-web:src-bbbbbbbbbbbbbbbb",
+  "fakeco-browser-loadgen:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-browser-loadgen:src-cccccccccccccccc",
 };
 
 const S3 = { bucket: "devrel-takeout-telemetry", region: "us-east-1", prefix: "devrel-ai-in-finance-demo" };
@@ -63,7 +63,7 @@ describe("the prod overlay (demo-system/k8s-prod), rendered", () => {
     for (const prefix of ["", "/x", "x/", "x*"]) expect(() => s3ExportPolicy({ ...S3, prefix })).to.throw(/plain prefix/);
   });
 
-  it("runs only ECR images (pinned by digest) and public images, never a local :dev image", () => {
+  it("runs only ECR images (by source-hash tag) and public images, never a local :dev image", () => {
     const images = objs.flatMap(containers).map((c) => c.image);
     expect(images.filter((i) => i.startsWith("fakeco-"))).to.deep.equal([]);
     expect(images).to.include(REFS["fakeco-services:dev"]);

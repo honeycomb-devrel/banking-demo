@@ -15,7 +15,7 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
 
 ## What it creates
 
-1. **Images.** The three images, built for linux/amd64 on your machine and pushed to ECR. The pods use them by digest.
+1. **Images.** The three images, built for linux/amd64 on your machine and pushed to ECR. The pods use them by a tag made from a hash of each image's source (`src-...`), so a preview knows every image the manifests name and shows the real diff; a changed source gets a new tag and restarts its pods.
 2. **Namespace and Secret.** The Namespace, and the Secret `honeycomb` after the checks below.
 3. **Manifests.** `kubectl kustomize ../k8s-prod`, with the ECR images in place. The prod overlay changes these things from the Box:
    - Postgres keeps its data in the pod (the cluster has no EBS storage driver) and seeds itself.

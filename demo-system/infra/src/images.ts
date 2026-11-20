@@ -1,3 +1,6 @@
+import * as crypto from "crypto";
+import * as fs from "fs";
+import * as path from "path";
 import * as pulumi from "@pulumi/pulumi";
 import * as aws from "@pulumi/aws";
 import * as dockerBuild from "@pulumi/docker-build";
@@ -10,6 +13,27 @@ export const IMAGES = {
 } as const;
 
 export type LocalImage = keyof typeof IMAGES;
+
+/** Directories of a build context that are never part of an image (dependencies, build output, caches). */
+const NOT_SOURCE = new Set(["node_modules", "dist", ".git", "__pycache__", ".pytest_cache"]);
+
+/**
+ * A tag from the content of a build context (every file's path and bytes): the same source gives the same tag, any change a new one.
+ * The program computes it before anything runs, so a preview knows every image reference the manifests use.
+ */
+export function contextTag(dir: string): string {
+  const h = crypto.createHash("sha256");
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      if (NOT_SOURCE.has(e.name)) continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) h.update(path.relative(dir, p)).update("\0").update(fs.readFileSync(p)).update("\0");
+    }
+  };
+  walk(dir);
+  return `src-${h.digest("hex").slice(0, 16)}`;
+}
 
 /** ECR keeps the last 10 images of each repository; a deploy pushes a new one every time a source changed. */
 const LIFECYCLE_POLICY = JSON.stringify({
@@ -25,7 +49,9 @@ const LIFECYCLE_POLICY = JSON.stringify({
 
 export interface BuiltImages {
   repos: aws.ecr.Repository[];
-  /** Digest-pinned refs (repo@sha256:...) by local image name. */
+  /** The builds: the manifests depend on them, so no pod is pointed at a tag before it is pushed. */
+  images: dockerBuild.Image[];
+  /** repo:src-<content hash> by local image name. Known in a preview (unlike the digest, which only the build gives), so the preview shows the real diff. */
   refs: Record<LocalImage, pulumi.Output<string>>;
 }
 
@@ -35,17 +61,19 @@ export interface BuiltImages {
  */
 export function createImages(): BuiltImages {
   const repos: aws.ecr.Repository[] = [];
+  const images: dockerBuild.Image[] = [];
   const refs = {} as Record<LocalImage, pulumi.Output<string>>;
 
   for (const [local, spec] of Object.entries(IMAGES) as [LocalImage, (typeof IMAGES)[LocalImage]][]) {
     const repo = new aws.ecr.Repository(spec.repo, { name: spec.repo, forceDelete: true });
     new aws.ecr.LifecyclePolicy(spec.repo, { repository: repo.name, policy: LIFECYCLE_POLICY });
     const auth = aws.ecr.getAuthorizationTokenOutput({ registryId: repo.registryId });
+    const tag = contextTag(path.resolve(__dirname, "..", spec.context));
 
     const image = new dockerBuild.Image(
       spec.repo,
       {
-        tags: [pulumi.interpolate`${repo.repositoryUrl}:latest`],
+        tags: [pulumi.interpolate`${repo.repositoryUrl}:latest`, pulumi.interpolate`${repo.repositoryUrl}:${tag}`],
         context: { location: spec.context },
         platforms: [dockerBuild.Platform.Linux_amd64],
         push: true,
@@ -57,7 +85,8 @@ export function createImages(): BuiltImages {
     );
 
     repos.push(repo);
-    refs[local] = image.ref;
+    images.push(image);
+    refs[local] = pulumi.interpolate`${repo.repositoryUrl}:${tag}`;
   }
-  return { repos, refs };
+  return { repos, images, refs };
 }
