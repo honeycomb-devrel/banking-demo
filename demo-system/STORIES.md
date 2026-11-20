@@ -14,9 +14,42 @@ How the demo works:
   `concierge-web`, the load generator is `loadgen`. The Kubernetes metrics of the pods are in the dataset `fakeco-metrics`. Query "All
   datasets in this environment" when a story crosses services.
 - Story markers are off by default (`FAKECO_STORY_MARKERS`), because a marker title tells the audience what is broken. Use the time range instead.
+- Markers that give nothing away, when `concierge-api` has a configuration key (`README.md`, "Honeycomb keys"):
+  - `deploy-to-box.sh` makes a `deploy` marker, `deploy <git describe>`, at every deploy.
+  - A change on **Fault flags** makes a `config` marker, "configuration change", which does not name the flag. The one exception is the fix flag
+    `bulk_asset_positions` (see "The whale's fix" below): turning it on or off makes a `deploy` marker with a random build id, in place of the `config` marker.
+  - A story can make a `deploy` marker with a random build id, such as `deploy d39a619`, when it starts, so it looks like a release went out.
+    It is off for every story until you name the story. To add one, see "Add a story to the build markers" below.
+- The span of a fault flag change has no `app.fault.name` or `app.fault.active` unless `FAKECO_FAULT_ATTRIBUTES` in `k8s/config.yaml` is `"on"`.
 - Agent spans are `invoke_agent <Agent>`, `execute_event_loop_cycle`, `chat <model>` (the agent's model, also in `gen_ai.request.model`; set per agent with `FAKECO_AGENT_MODELS`, see "Which agent uses which model" in `README.md`) and `execute_tool <tool>`. Queue spans are
   `publish <queue>` and `process <queue>`; a `process` span is the root of its own trace, with a link to the `publish` span. Database spans are
   `<OPERATION> <table>`, such as `SELECT trades`.
+
+### Add a story to the build markers
+
+1. In `k8s/config.yaml`, add the story's name to `FAKECO_STORY_BUILD_MARKERS`, separated by commas. Use the name in parentheses in the story's
+   heading below, or the key in `STORIES` in `services/fakeco/stories.py`, not its title:
+
+   ```yaml
+   FAKECO_STORY_BUILD_MARKERS: "app-hangs-on-send,portfolio-specialist-totals-bug"
+   ```
+
+   A misspelled name is ignored without a warning. Check it against the names on the **Stories** page.
+2. Run `scripts/deploy-to-box.sh --no-images`, which applies the ConfigMap and makes a `deploy` marker of its own. The new value takes effect
+   only after `concierge-api` restarts, so then run `sudo k3s kubectl -n fakeco rollout restart deploy/concierge-api` on the Box.
+
+   To change the value on the Box without a deploy:
+
+   ```sh
+   sudo k3s kubectl -n fakeco patch configmap fakeco --type merge -p '{"data":{"FAKECO_STORY_BUILD_MARKERS":"app-hangs-on-send"}}'
+   sudo k3s kubectl -n fakeco rollout restart deploy/concierge-api
+   ```
+
+   Put the same value in `k8s/config.yaml` too, or the next deploy puts the file's value back.
+3. Start the story on the **Stories** page. A `deploy <id>` marker shows at its start time in every dataset.
+
+A build marker suits stories that a release causes: `app-hangs-on-send`, `prompt-change-lowers-quality` and `portfolio-specialist-totals-bug`.
+On any other story it is a red herring, which can be useful to show that a deploy at the same time was not the cause.
 
 ## Agent stories
 
@@ -160,6 +193,20 @@ the context overflows. Its `invoke_agent PortfolioSpecialist` span ends minutes 
 valuation runs do, every other run stops with its caller. Honeycomb helps
 because the token counts are on every model call: `SUM(gen_ai.usage.input_tokens) GROUP BY gen_ai.agent.name` shows that a few conversations of
 three customers cost more than the rest, and a high-cardinality `app.customer.id` names them.
+
+**The whale's fix (`bulk_asset_positions`).** The cause of the runaway valuation was that PortfolioSpecialist had one tool for the position of an
+asset, `get_asset_valuation`, and it took one asset at a time with 200 to 420 daily closes in every answer. The fix is a bulk tool,
+`get_asset_positions`: the request has an array of asset names (the symbols from `list_assets`) and the answer has, for each, the asset name and its
+position (the value held), nothing else. It is a flag on **Fault flags** (it is not in any story); params are none, and it is off by default. Turn it on
+as `OPS-kai` or `OPS-mia`, wait a few seconds (the services read flags with a 3 s cache), then sign in as a whale and tap "Value every holding".
+With the flag on, every per-asset check is the bulk tool; the PortfolioSpecialist makes `list_assets` and then one `get_asset_positions` call, the
+`chat` input tokens stay under 5,000 (`MAX(gen_ai.usage.input_tokens)` on the `chat` spans of `portfolio-specialist`; the run without the flag reached
+220,000 and spent about 785,000 in all), the turn takes about 10 s (not about 2 min), and there is no `ContextWindowExceededError`. With it off, the `execute_tool get_asset_valuation` spans and the overflow are back. Turn it
+on during the talk after the runaway is found, then compare `MAX(gen_ai.usage.input_tokens) GROUP BY app.customer.id` before and after, or
+`COUNT WHERE name = "execute_tool get_asset_valuation"` on a time chart. Each change, on and off, puts a `deploy <random build id>` marker in every dataset,
+like a release and then another to roll it back; it does not say what changed. It also makes a marker when its time limit (if you set one) is up.
+`FAKECO_FAULT_ATTRIBUTES` stays `"off"`, so the span of the change does not carry the flag's name either. A database seeded before this flag
+needs the reset in "Start again with fresh data" (`README.md`).
 
 **One ticket, end to end.** Every trade, transfer and rebalance gets a ticket (`TKT-...`). Confirm one in the chat, then ask "Where is my
 transfer?". Query all datasets with `WHERE ticket.id = TKT-...`: the `publish` span in the Concierge's trace, the `process` traces of the worker (with

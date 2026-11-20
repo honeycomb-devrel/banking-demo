@@ -27,7 +27,7 @@ It makes the same telemetry as the generators in this repository (`concierge/`),
 
 There are no passwords. The sign-in page lists everyone; each browser tab keeps its own person, so open one tab per role.
 
-- Account holders `CUS-0001` to `CUS-0060`. `CUS-0058` to `CUS-0060` are "whales": asking the Concierge to value every holding overflows the model's context window.
+- Account holders `CUS-0001` to `CUS-0060`. `CUS-0058` to `CUS-0060` are "whales": asking the Concierge to value every holding overflows the model's context window. The fault flag `bulk_asset_positions` is the fix (see "Model cost").
 - Support `SUP-ava`, `SUP-ben`: customers, conversations with tool calls, replies into a customer's chat, tickets.
 - Operations `OPS-kai`, `OPS-mia`: service health, queues and dead letters, stories, fault flags, the load generator, nightly runs.
 - Compliance `CMP-lee`: held transfers (over $10,000, or flagged by fraud-service) and the restricted list.
@@ -76,6 +76,13 @@ demo-system/scripts/set-honeycomb-keys.sh --clear                 # stop sending
 - The configuration key is optional and needs the "Manage Markers" permission. `concierge-api` uses it for the "View trace" links in the chat and for a marker when a story starts.
   The marker's title names the story, which tells the audience what is broken, so `FAKECO_STORY_MARKERS` in `k8s/config.yaml` is `"off"`.
   To get markers, set it to `"on"`, apply it, and run `kubectl -n fakeco rollout restart deploy/concierge-api`.
+  With the same key, `deploy-to-box.sh` makes a `deploy` marker (`deploy <git describe>`, from the apply to all pods ready), and every change on
+  "Fault flags" makes a `config` marker titled only "configuration change", which does not name the flag. The fix flag `bulk_asset_positions`
+  (`RELEASE_FLAGS` in `services/fakeco/stories.py`) makes a `deploy` marker with a random build id when it is turned on or off (or its time limit ends),
+  in place of the `config` marker, so it looks like a release and then a rollback.
+  The stories named in `FAKECO_STORY_BUILD_MARKERS` (`k8s/config.yaml`, empty by default) make a `deploy` marker with a random build id when they
+  start, which looks like a release and does not name the story. `FAKECO_FAULT_ATTRIBUTES` (`"off"` by default) puts `app.fault.name` and
+  `app.fault.active` on the span of a fault flag change.
 - `FAKECO_DOGFOOD_INGEST_KEY` is optional: an ingest key of Honeycomb US Dogfood (`api-dogfood.honeycomb.io`). With it the collector
   sends everything to both places; without it, only to the first. Run the script again without it to stop the copy.
 - `FAKECO_DOGFOOD_CONFIGURATION_KEY` is optional and needs `FAKECO_DOGFOOD_INGEST_KEY` of the same environment: each story marker then goes to
@@ -118,6 +125,11 @@ and every back-end request are real. Model spans carry `app.model.simulated=true
 long conversation costs more "tokens", and the whale accounts overflow the context window for real. A model call takes as long as on a real
 provider: about 1 s per 25k input tokens to read the prompt, about 1.3 s for each tool result it has to reason over, then 6 ms per output
 token. A normal chat turn takes 5 to 10 s; a whale's runaway valuation about 3 min (`concierge-api` gives up after 300 s, `HANG_CAP_S`).
+
+The fault flag `bulk_asset_positions` is the fix for that runaway. While it is on, PortfolioSpecialist has `get_asset_positions` in place of
+`get_asset_valuation`: one call with the asset names, an answer of only each name and its position, no daily closes. A whale's valuation then
+takes 3 model calls of under 5,000 input tokens each (about 9,000 in all, 10 s) where it took hundreds of thousands and overflowed. The flag is
+read on every request to `portfolio-specialist`, so it takes effect within 3 s of the change.
 
 `create()` is the one place to put a real provider call; nothing else knows the model is scripted. That is not built: a real model also
 needs real prompts and tool descriptions in place of `policies.py`.

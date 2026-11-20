@@ -19,7 +19,11 @@ POSITIONS = ("SELECT h.asset_id, h.symbol, i.name, i.asset_class, h.quantity, i.
              "WHERE h.account_id = %s ORDER BY h.quantity * i.price DESC NULLS LAST")
 _outliving = set()   # queries that run on after their caller hung up
 MAX_OUTLIVING = 3
-STORE_LATENCY_S = (.02, .3)   # list_assets and get_asset_valuation read a data store a long way off: with the rest of the call (90-240 ms), 100-500 ms per tool call
+STORE_LATENCY_S = (.02, .3)   # list_assets, get_asset_valuation and get_asset_positions read a data store a long way off: with the rest of the call (90-240 ms), 100-500 ms per tool call
+
+
+class Positions(BaseModel):
+    assets: list[str]
 
 
 class Proposal(BaseModel):
@@ -172,6 +176,21 @@ def build():
         trace.get_current_span().set_attributes({"account.id": account_id, "asset.id": asset_id, "asset.symbol": h["symbol"], "valuation.closes": len(closes)})
         return {**h, "market_value": round(h["quantity"] * h["price"], 2), "as_of": closes[0]["trade_date"] if closes else None,
                 "closes": [{"date": c["trade_date"], "close": c["close"]} for c in closes]}
+
+    @app.post("/v1/accounts/{account_id}/positions")
+    async def positions(account_id: str, body: Positions):
+        """The bulk tool: the positions of many assets in one call. In: asset names (symbols). Out: each name and its position (the value held), and nothing else."""
+        _, mine = who()
+        if account_id != mine:
+            raise ApiError(403, "forbidden", f"account {account_id} is not this customer's account")
+        rows = await db.fetch("SELECT h.symbol, h.quantity * i.price AS position FROM holdings h JOIN instruments i ON i.symbol = h.symbol WHERE h.account_id = %s AND h.symbol = ANY(%s)",
+                              account_id, body.assets, latency_s=random.uniform(*STORE_LATENCY_S))
+        by = {r["symbol"]: r["position"] for r in rows}
+        missing = [a for a in body.assets if a not in by]
+        if missing:
+            raise ApiError(404, "not_found", f"no asset {missing[0]} in account {account_id}")
+        trace.get_current_span().set_attributes({"account.id": account_id, "portfolio.assets": len(body.assets)})
+        return [{"asset": a, "position": round(by[a], 2)} for a in body.assets]
 
     @app.post("/v1/rebalance/proposals")
     async def propose(body: Proposal):

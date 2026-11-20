@@ -27,7 +27,13 @@ FAULTS = {
                                   "cycle on (every every_minutes, on the clock), reconciling Bronze accounts gets slower and slower (most of all the one with thousands of lots), "
                                   "the pod's memory climbs, and after about minutes it is OOM-killed. It does it again every cycle while on; turning it off frees the memory.",
                                   {"every_minutes": 120, "minutes": 20, "scan_s": 6}, "settlement-service"),
+    "bulk_asset_positions": ("The fix for the whale problem, a release: PortfolioSpecialist gets the positions of many assets in one call (get_asset_positions: the asset names in, "
+                             "each name and its position out) and no longer values them one at a time. Its tool results are far smaller, so a whale's valuation no longer overflows the context window.",
+                             {}, "portfolio-specialist"),
 }
+# Flags that are a release, not a fault: turning one on or off makes a "deploy <build id>" marker in Honeycomb, not the "configuration change" marker
+# of the other flags. Neither marker says which flag it was.
+RELEASE_FLAGS = {"bulk_asset_positions"}
 
 
 def _p(fault, a=0.0, b=1.0, **params):

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import config, db, faults, honeycomb, http, queue, telemetry, tickets
 from .app import ApiError, create_app, or_disconnect
 from .http import ServiceError, call
+from .stories import RELEASE_FLAGS
 
 log = logging.getLogger("fakeco.api")
 MESSAGE = "id, role, text, cards, outcome, trace_id, feedback, author, created_at"
@@ -269,6 +270,14 @@ async def health():
     return _health
 
 
+async def change_marker(flag, at):
+    """The Honeycomb marker of a flag change, on or off: a release flag looks like a release ("deploy <build id>"), any other like a configuration change."""
+    if flag in RELEASE_FLAGS:
+        await honeycomb.marker(f"deploy {secrets.token_hex(4)[:7]}", "deploy", at)
+    else:
+        await honeycomb.marker("configuration change", "config", at)
+
+
 async def janitor():
     """Housekeeping for a demo that runs for days: end stories whose time is up, and delete old rows so the small disk does not fill."""
     n = 0
@@ -276,7 +285,9 @@ async def janitor():
         try:
             for s in await db.fetch("SELECT name FROM stories WHERE active AND expires_at <= now()", quiet=True):
                 await stop_story(s["name"])
-            await db.execute("UPDATE faults SET active = false, params = default_params, starts_at = NULL, expires_at = NULL WHERE active AND story IS NULL AND expires_at <= now()", quiet=True)
+            for f in await db.fetch("UPDATE faults SET active = false, params = default_params, starts_at = NULL, expires_at = NULL WHERE active AND story IS NULL AND expires_at <= now() RETURNING name", quiet=True):
+                if f["name"] in RELEASE_FLAGS:   # a release flag with a time limit that is up: the release is rolled back
+                    asyncio.create_task(change_marker(f["name"], time.time()))
             if n % 20 == 0:   # every 10 minutes
                 await db.execute("DELETE FROM queue_messages WHERE state IN ('done', 'failed') AND finished_at < now() - interval '6 hours'", quiet=True)
                 await db.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE updated_at < now() - interval '3 days')", quiet=True)
@@ -564,6 +575,9 @@ def build():
         trace.get_current_span().set_attributes({"app.story.name": name, "app.story.minutes": length / 60})
         if config.story_markers():
             asyncio.create_task(honeycomb.marker(f"story: {s['title']}", "story", t0, t0 + length))
+        if name in config.story_build_markers():
+            # looks like a deploy-to-box.sh marker, so the audience sees "a release went out" and not which story
+            asyncio.create_task(honeycomb.marker(f"deploy {secrets.token_hex(4)[:7]}", "deploy", t0))
         return story_view(await db.fetchrow(STORY + " WHERE name = %s", name))
 
     @app.post("/api/ops/stories/{name}/stop")
@@ -587,7 +601,10 @@ def build():
                              float(body.minutes or 0) * 60, name)
         if not n:
             raise ApiError(404, "not_found", f"no fault {name}")
-        trace.get_current_span().set_attributes({"app.fault.name": name, "app.fault.active": body.active})
+        if config.fault_attributes():
+            trace.get_current_span().set_attributes({"app.fault.name": name, "app.fault.active": body.active})
+        # deliberately says nothing about which flag or which way: the audience should find the fault from the data, not from the marker
+        asyncio.create_task(change_marker(name, time.time()))
         return await db.fetchrow(FAULT + " WHERE name = %s", name)
 
     @app.get("/api/ops/loadgen")
