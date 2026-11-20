@@ -49,7 +49,7 @@ const app = createApp({
   objects: pulumi
     .all([pulumi.all(images.refs), honeycombChecksum])
     .apply(([refs, sum]) => prodManifests(overlay, { images: refs as Record<LocalImage, string>, honeycombChecksum: sum, s3Export })),
-  manifestsDependOn: [s3Access.association],
+  manifestsDependOn: [s3Access.association, ...images.images],
   k8sProvider: cluster.k8sProvider,
 });
 

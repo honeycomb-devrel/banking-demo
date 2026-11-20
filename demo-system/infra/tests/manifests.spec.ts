@@ -1,11 +1,11 @@
 import { expect } from "chai";
-import { HONEYCOMB_CHECKSUM, prodManifests, renderOverlay } from "../src/manifests";
+import { CONFIG_CHECKSUM, HONEYCOMB_CHECKSUM, prodManifests, renderOverlay } from "../src/manifests";
 import { s3ExportPolicy } from "../src/s3";
 
 const REFS = {
-  "fakeco-services:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-services@sha256:aaa",
-  "fakeco-web:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-web@sha256:bbb",
-  "fakeco-browser-loadgen:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-browser-loadgen@sha256:ccc",
+  "fakeco-services:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-services:src-aaaaaaaaaaaaaaaa",
+  "fakeco-web:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-web:src-bbbbbbbbbbbbbbbb",
+  "fakeco-browser-loadgen:dev": "123.dkr.ecr.eu-west-1.amazonaws.com/devrel-banking-demo-browser-loadgen:src-cccccccccccccccc",
 };
 
 const S3 = { bucket: "devrel-takeout-telemetry", region: "us-east-1", prefix: "devrel-ai-in-finance-demo" };
@@ -63,7 +63,7 @@ describe("the prod overlay (demo-system/k8s-prod), rendered", () => {
     for (const prefix of ["", "/x", "x/", "x*"]) expect(() => s3ExportPolicy({ ...S3, prefix })).to.throw(/plain prefix/);
   });
 
-  it("runs only ECR images (pinned by digest) and public images, never a local :dev image", () => {
+  it("runs only ECR images (by source-hash tag) and public images, never a local :dev image", () => {
     const images = objs.flatMap(containers).map((c) => c.image);
     expect(images.filter((i) => i.startsWith("fakeco-"))).to.deep.equal([]);
     expect(images).to.include(REFS["fakeco-services:dev"]);
@@ -91,6 +91,16 @@ describe("the prod overlay (demo-system/k8s-prod), rendered", () => {
   it("restarts exactly the pods that read the Secret honeycomb when it changes", () => {
     const annotated = objs.filter((o) => o.spec?.template?.metadata?.annotations?.[HONEYCOMB_CHECKSUM]).map((o) => o.metadata.name).sort();
     expect(annotated).to.deep.equal(["concierge-api", "otel-collector"]);
+  });
+
+  it("restarts exactly the pods that read a ConfigMap when its data changes, since ConfigMaps are updated in place", () => {
+    const sum = (os: any[], name: string) => find(os, "Deployment", name).spec.template.metadata?.annotations?.[CONFIG_CHECKSUM];
+    const changed = structuredClone(overlay);
+    find(changed, "ConfigMap", "fakeco").data.FAKECO_AGENT_MODELS = "Concierge=claude-opus-4-1-20250805";
+    const after = prodManifests(changed, { images: REFS, honeycombChecksum: "h1", s3Export: S3 });
+    expect(sum(objs, "portfolio-specialist")).to.match(/^[0-9a-f]{16}$/);
+    expect(sum(after, "portfolio-specialist")).to.not.equal(sum(objs, "portfolio-specialist"));   // reads fakeco: restarts
+    expect(sum(after, "otel-collector")).to.equal(sum(objs, "otel-collector"));                   // reads only its own ConfigMaps: stays
   });
 
   it("does not change the rendered overlay it was given", () => {

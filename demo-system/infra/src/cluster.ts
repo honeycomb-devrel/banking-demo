@@ -45,6 +45,8 @@ export function createClusterProvider(): ClusterResources {
     }),
   );
 
-  const k8sProvider = new k8s.Provider("eks", { kubeconfig });
+  // ConfigMaps are updated in place: the manifests name theirs (fakeco, otel-collector-s3), and the provider's default, a replace,
+  // creates the new one under the same name before deleting the old one, which fails with "already exists".
+  const k8sProvider = new k8s.Provider("eks", { kubeconfig, enableConfigMapMutable: true });
   return { clusterName, kubeconfig, k8sProvider };
 }
