@@ -63,5 +63,5 @@ def emit(conversation_id, user, history, result, attrs=None):
             timestamp=at, observed_timestamp=now, trace_id=ctx.trace_id, span_id=ctx.span_id, trace_flags=TraceFlags(TraceFlags.SAMPLED), event_name="gen_ai.evaluation.result",
             severity_number=SeverityNumber.INFO, severity_text="INFO", body=f"{name}: {label} ({score})", attributes={
                 **(attrs or {}), "event.name": "gen_ai.evaluation.result", "gen_ai.conversation.id": conversation_id, "gen_ai.agent.name": "Concierge", "gen_ai.provider.name": config.PROVIDER,
-                "gen_ai.request.model": config.MODEL, "gen_ai.evaluation.name": name, "gen_ai.evaluation.score.value": score, "gen_ai.evaluation.score.label": label,
+                "gen_ai.request.model": config.model_for("Concierge"), "gen_ai.evaluation.name": name, "gen_ai.evaluation.score.value": score, "gen_ai.evaluation.score.label": label,
                 "gen_ai.evaluation.explanation": why, "evaluation.judged_at_unix_nano": now, **offset, **JUDGE}))

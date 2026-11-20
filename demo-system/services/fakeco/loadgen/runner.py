@@ -17,6 +17,7 @@ BALANCE_EVENTS_PER_MIN = 4
 STORY_EVERY_S, STORY_MINUTES = (600, 1200), (5, 10)
 RUN_EVERY_S = 600
 RUN_KINDS = ("settlement", "sweep", "pricing")
+VALUATION_GAP_S = 240   # at most one valuation conversation per this long: a whale's runaway takes about 3 min and goes on after a customer gives up
 DEFAULT_SETTINGS = {"enabled": False, "conversations_per_minute": 0, "transactions_per_minute": 0, "auto_stories": False,
                     "surge": {"volume": 1, "flows": {}, "balance_events_factor": 1}}
 
@@ -55,6 +56,7 @@ class LoadGen:
         self.balance_at = None             # clock time of the last look for balance events
         self.story_state, self.run_state = {}, {}   # when the next auto story and the next run are due
         self.skipped = 0                   # arrivals dropped because too many conversations were running
+        self.valuation_at = float("-inf")  # clock time of the last valuation conversation
 
     # --- settings ---
 
@@ -98,6 +100,11 @@ class LoadGen:
             return
         rng = self.rngs["conversations"]
         flow = pick_flow(rng, self.surge())
+        if flow == "valuation":
+            if self.clock.now() - self.valuation_at < VALUATION_GAP_S:   # too soon after the last one: another flow instead
+                flow = pick_flow(rng, self.surge(), skip=("valuation",))
+            else:
+                self.valuation_at = self.clock.now()
         pool = self.whales if flow == "valuation" and self.whales and rng.random() < .6 else self.customers
         free = [c for c in pool if c not in self.busy] or [c for c in self.customers if c not in self.busy]
         if not free:

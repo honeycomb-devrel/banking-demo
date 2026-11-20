@@ -115,10 +115,40 @@ New faults and the `plan` and `tax_lots` columns come from the seed, so a databa
 No model provider is called. `services/fakeco/model.py` `create()` has the request and response shape of the Anthropic Messages API, and
 `agents/policies.py` decides what the "model" answers from the message and the tool results. The agent loop, the tool calls, the specialists
 and every back-end request are real. Model spans carry `app.model.simulated=true`. Token counts are computed from the real history, so a
-long conversation costs more "tokens", and the whale accounts overflow the context window for real.
+long conversation costs more "tokens", and the whale accounts overflow the context window for real. A model call takes as long as on a real
+provider: about 1 s per 25k input tokens to read the prompt, about 1.3 s for each tool result it has to reason over, then 6 ms per output
+token. A normal chat turn takes 5 to 10 s; a whale's runaway valuation about 3 min (`concierge-api` gives up after 300 s, `HANG_CAP_S`).
 
 `create()` is the one place to put a real provider call; nothing else knows the model is scripted. That is not built: a real model also
-needs real prompts and tool descriptions in place of `policies.py`. `FAKECO_MODEL_SPEED` in `k8s/config.yaml` scales the simulated latency.
+needs real prompts and tool descriptions in place of `policies.py`.
+
+### Which agent uses which model
+
+Three settings in `k8s/config.yaml` (the ConfigMap `fakeco`, the same on the Box and in prod):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `FAKECO_MODEL_NAME` | `claude-haiku-4-5-20251001` | The model of every agent that `FAKECO_AGENT_MODELS` does not name. |
+| `FAKECO_AGENT_MODELS` | `Concierge=claude-sonnet-4-5-20250929,PortfolioSpecialist=claude-sonnet-4-5-20250929` | One model per agent: `Agent=model` pairs separated by commas. The agents are `Concierge`, `PortfolioSpecialist`, `TradesSpecialist`, `TransfersSpecialist`, `RebalanceSpecialist` and `TicketSpecialist`. A pod refuses to make a model call with a value that is not pairs; a misspelled agent name is not caught (that agent keeps the default). |
+| `FAKECO_MODEL_SPEED` | `1` | A factor on every simulated wait. `0.3` makes every chat quicker. |
+
+An agent's model is what its telemetry says: the span name `chat <model>`, `gen_ai.request.model` and `gen_ai.response.model` on its
+`chat` spans, `gen_ai.request.model` on its `invoke_agent` span, and the Concierge's model on the evaluation records. Honeycomb's cost estimate
+uses that model's price. It also sets the latency: the family in the model id is a weight on every part of the call (`model.MODEL_WEIGHTS`:
+Haiku 1, Sonnet 1.7, Opus 3, an unknown model counts as Haiku). A normal turn takes about 7 s on Haiku, 12 s on Sonnet and 21 s on Opus.
+
+Mind the time limits when you choose a slow model for `PortfolioSpecialist`: a whale's runaway valuation takes about 1-3 min on Haiku, 2-5 min
+on Sonnet and 3-8 min on Opus. The Concierge waits 270 s for a specialist (`SPECIALIST_LIMIT_S`) and `concierge-api` 300 s (`HANG_CAP_S`); past
+that the customer sees "The Concierge could not answer", and the specialist's run goes on to the overflow anyway (see STORIES.md).
+
+To change it on the Box without a deploy (the agents read the settings when they start):
+
+```sh
+sudo k3s kubectl -n fakeco patch configmap fakeco --type merge -p '{"data":{"FAKECO_AGENT_MODELS":"Concierge=claude-opus-4-1-20250805"}}'
+sudo k3s kubectl -n fakeco rollout restart deploy -l fakeco/kind=agent
+```
+
+Put the same value in `k8s/config.yaml`, or the next `deploy-to-box.sh` (or `pulumi up` in prod) puts the file's value back.
 
 ## Run it on one machine
 

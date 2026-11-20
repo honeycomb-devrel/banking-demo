@@ -14,6 +14,9 @@ OVERHEAD_TOKENS = {"Concierge": 960}   # the tool definitions and framing of a r
 MAX_RECORDED_CHARS = 30_000            # the history is written on a span only this far back (the token counts are of the whole history)
 SIMULATED = {"app.model.simulated": True}
 _ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz0123456789"
+# How much slower than Haiku a model family is, on every part of a call (prompt, reasoning, output), by the first family named in the model id.
+# Roughly the ratio of output speeds on the provider: Haiku about 120 tokens/s, Sonnet about 70, Opus about 40. An unknown model counts as Haiku.
+MODEL_WEIGHTS = {"haiku": 1.0, "sonnet": 1.7, "opus": 3.0}
 
 
 class ModelError(Exception):
@@ -34,6 +37,11 @@ def new_id(prefix):
 def speed():
     """A factor on every simulated wait; the tests set it to 0."""
     return float(os.environ.get("FAKECO_MODEL_SPEED", "1"))
+
+
+def weight(model_id):
+    """The latency weight of a model id (MODEL_WEIGHTS): claude-opus-4-1-20250805 -> 3.0."""
+    return next((w for family, w in MODEL_WEIGHTS.items() if family in model_id.lower()), 1.0)
 
 
 def parts(messages):
@@ -80,8 +88,9 @@ async def create(agent, system, messages, tools, decide, *, attrs=None, stall=Fa
     stall: the provider never answers (the caller gives up and cancels). Raises ModelError when the request is rejected."""
     shown = parts(messages)
     in_tok = OVERHEAD_TOKENS.get(agent, 620) + max(1, len(jd(shown)) // 4)
-    with telemetry.tracer().start_as_current_span(f"chat {config.MODEL}", kind=SpanKind.CLIENT, attributes={
-            **(attrs or {}), "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent, "gen_ai.request.model": config.MODEL, "gen_ai.response.model": config.MODEL,
+    name = config.model_for(agent)
+    with telemetry.tracer().start_as_current_span(f"chat {name}", kind=SpanKind.CLIENT, attributes={
+            **(attrs or {}), "gen_ai.operation.name": "chat", "gen_ai.agent.name": agent, "gen_ai.request.model": name, "gen_ai.response.model": name,
             "gen_ai.request.stream": True, "gen_ai.input.messages": jd(recorded(shown)), **SIMULATED}, record_exception=False, set_status_on_exception=False) as sp:
         try:
             if stall:
@@ -100,14 +109,18 @@ async def create(agent, system, messages, tools, decide, *, attrs=None, stall=Fa
                 await _post(429, random.uniform(.06, .15), "provider rate limit (HTTP 429)")
                 sp.set_attribute("gen_ai.request.retries", 1)
                 await asyncio.sleep(random.uniform(.5, 1.5) * speed())
-            # latency grows with the answer and with the prompt: about 1 s per 200k input tokens on top
-            seconds = (600 + 6 * out_tok) / 1000 * math.exp(random.gauss(0, .22)) * await faults.factor("model_slow") * (1 + in_tok / 200_000)
+            # latency as on a real provider, for Haiku: reading the prompt (about 1 s per 25k input tokens), reasoning over the tool results that just came
+            # back (about 1.3 s each), then writing the answer (6 ms per output token); a slower model takes its MODEL_WEIGHTS times as long
+            results = sum(1 for b in messages[-1]["content"] if b.get("type") == "tool_result") if isinstance(messages[-1]["content"], list) else 0
+            noise, factor = math.exp(random.gauss(0, .22)), await faults.factor("model_slow") * weight(name)
+            first = (.6 + in_tok / 25_000 + 1.3 * results) * noise * factor   # until the first token
+            seconds = first + 6 * out_tok / 1000 * noise * factor
             await _post(200, seconds)
             sp.set_attributes({**usage, "gen_ai.usage.output_tokens": out_tok, "gen_ai.output.messages": jd([{**parts([{"role": "assistant", "content": content}])[0], "finish_reason": reason}]),
                                "gen_ai.response.finish_reasons": [reason], "gen_ai.response.id": (rid := new_id("msg_"))})
             if reason == "end_turn":
-                sp.set_attribute("gen_ai.server.time_to_first_token", round(min(seconds, random.uniform(.3, .7)), 2))
-            return {"id": rid, "role": "assistant", "model": config.MODEL, "content": content, "stop_reason": reason,
+                sp.set_attribute("gen_ai.server.time_to_first_token", round(first, 2))
+            return {"id": rid, "role": "assistant", "model": name, "content": content, "stop_reason": reason,
                     "usage": {"input_tokens": in_tok, "output_tokens": out_tok}}
         except asyncio.CancelledError:
             telemetry.fail(sp, "AbortError", "request aborted by caller")

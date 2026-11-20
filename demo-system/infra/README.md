@@ -28,7 +28,7 @@ This Pulumi program deploys the demo system (`demo-system/`) to **prod**: the sh
    - The collector runs the contrib image, with its own ServiceAccount `otel-collector-s3`, and also copies everything to S3 (below).
 4. **Ingress.**
    - An internet-facing ALB in its own group, `devrel-banking-demo`, with the existing `*.devrel.hny.wtf` certificate.
-   - Health checks on `/healthz`; the idle timeout is 120 s.
+   - Health checks on `/healthz`; the idle timeout is 330 s (a chat answer can take up to 300 s).
    - external-dns makes the DNS record.
 
 ### Honeycomb

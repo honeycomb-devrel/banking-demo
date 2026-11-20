@@ -19,7 +19,11 @@ const SESSIONS = Math.max(1, Number(env.BROWSER_SESSIONS) || 2);   // visits at 
 const MOBILE_SHARE = env.BROWSER_MOBILE_SHARE ? Number(env.BROWSER_MOBILE_SHARE) : 0.4;
 const GAP_S = (env.BROWSER_GAP_S || "5-20").split("-").map(Number);   // seconds between one visit and the next in the same slot
 const OPS_USER = "SYS-loadgen";
-const POLL_MS = 5_000, STATS_MS = 15_000, ANSWER_MS = 90_000;
+// ANSWER_MS: how long a person waits for an answer. After asking to value every holding, WAIT_VALUATION of them wait for the whole job
+// (VALUATION_ANSWER_MS, past concierge-api's 300 s cap); the others give up as on any turn, and the specialist's run goes on without them.
+// VALUATION_GAP_MS: at most one valuation visit per this long; a whale's runaway takes about 3 min and goes on after the person gives up.
+const POLL_MS = 5_000, STATS_MS = 15_000, ANSWER_MS = 90_000, VALUATION_ANSWER_MS = 320_000, WAIT_VALUATION = 0.3, VALUATION_GAP_MS = 240_000;
+let valuationAt = -Infinity;   // when the last valuation visit was planned
 
 const ENGINES = { chromium, firefox, webkit };
 // Playwright's Firefox cannot emulate a phone (no isMobile), so Firefox visits are desktop only.
@@ -154,6 +158,10 @@ function plan(engine = weighted(MIX)) {
   const whales = free.filter((c) => c.whale);
   const customer = flow === "valuation" && whales.length && Math.random() < 0.6 ? pick(whales) : pick(free.length ? free : customers);
   if (customer?.whale && flow !== "valuation" && Math.random() < 0.25) flow = "valuation";
+  if (flow === "valuation") {
+    if (Date.now() - valuationAt < VALUATION_GAP_MS) flow = weighted(Object.fromEntries(Object.entries(FLOWS).filter(([k]) => k !== "valuation")), (f) => f.weight);
+    else valuationAt = Date.now();
+  }
   return { engine, device, customer: customer?.id, flow, place: pick(PLACES) };
 }
 
@@ -259,7 +267,7 @@ class Visit {
     if (this.turns === 1) counters.conversations++;
     const answered = page.locator(".msg-meta").nth(before), failed = page.locator(".bubble-error");
     try {
-      await answered.or(failed).first().waitFor({ timeout: ANSWER_MS });
+      await answered.or(failed).first().waitFor({ timeout: this.flow === "valuation" && Math.random() < WAIT_VALUATION ? VALUATION_ANSWER_MS : ANSWER_MS });
     } catch {
       this.result = "abandoned";   // no answer in time: the person gives up and leaves
       return;

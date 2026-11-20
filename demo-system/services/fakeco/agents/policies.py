@@ -16,14 +16,15 @@ WHAT = {"get_portfolio_breakdown": "load your portfolio", "list_assets": "value 
         "propose_trade_change": "change that trade", "apply_trade_change": "apply that change", "propose_transfer": "prepare that transfer", "apply_transfer": "submit that transfer",
         "propose_rebalance": "build a rebalance plan", "apply_rebalance": "apply the rebalance", "check_ticket": "check your ticket"}
 VALUATION_BATCH = 10   # valuations the model asks for in one request
-RECOVERY = ["I'm sorry, {first}. Valuing all {n} of your holdings in one go was more than my portfolio specialist could handle, so it stopped before it finished. "
-            "I can show your allocation by asset class instead, or value a smaller group, such as your ten largest positions.",
-            "{first}, I couldn't finish that. You hold {n} assets, and the specialist ran out of room while valuing them one by one. "
-            "Want your allocation by asset class, or a valuation of just your top positions?",
-            "That was too big for me to do in one request: {n} separate valuations were more than my specialist could keep track of. "
-            "I can break it up by asset class, or start with your largest holdings. Which would you like?"]
-AGENT_BUG_ANSWER = ("Sorry, {first}, my portfolio specialist hit an internal error while adding up your positions, so I can't show your portfolio right now. "
-                    "Nothing is wrong with your account. Please try again later.")
+# What the Concierge tells the customer when a turn fails: what it was doing, not how it failed, and to try again later. Retrying at once would fail
+# the same way, so no agent retries a failed turn by itself.
+PROBLEM = ["Sorry, {first}, I ran into a problem while {doing}, so I couldn't finish. Please try again later.",
+           "I'm sorry, {first}. Something went wrong while {doing}. Please try again a bit later.",
+           "Sorry, {first}, I wasn't able to finish {doing} because of a problem on our side. Please try again later."]
+DOING = {"ask_portfolio_specialist": "looking at your portfolio", "ask_trades_specialist": "working on your trades", "ask_transfers_specialist": "working on your transfer",
+         "ask_rebalance_specialist": "working on your rebalance", "ask_ticket_specialist": "checking your ticket"}
+# a backend's 4xx answers: the request itself was wrong (no such trade, nothing to change), so the customer is told what it was; any other failure is a problem
+ANSWERS = {"NotFoundError", "ForbiddenError", "UnknownSymbolError", "AlreadyAppliedError", "NoChangeError", "NotHeldError", "NotPendingError", "BadAmountError", "BadStatusError"}
 GENERAL = [("dividend", "I can't see dividend history in this chat yet. Your brokerage statement lists dividends by month, and I can show your holdings if that helps."),
            ("index fund", "An index fund holds the same stocks as a market index, so you own a small slice of the whole market at a low fee. It rarely beats the market, but it rarely lags by much either."),
            ("roth", "A traditional IRA may give you a tax deduction now and taxes you on withdrawal. A Roth takes after-tax money now and withdrawals in retirement are generally tax free."),
@@ -94,10 +95,10 @@ def failure(done):
     bad = next((c for c in reversed(done) if c["error"]), None)
     if not bad:
         return None
-    what = WHAT.get(bad["name"], "do that")
-    if "ToolTimeoutError" in bad["result"]:
-        return text(f"Sorry, I couldn't {what} just now. The request timed out, so please try again in a moment.")
-    return text(f"Sorry, I couldn't {what}: {bad['result'].rsplit(': ', 1)[-1].rstrip('.')}.")
+    what, etype = WHAT.get(bad["name"], "do that"), bad["result"].split(":", 1)[0]
+    if etype in ANSWERS:
+        return text(f"Sorry, I couldn't {what}: {bad['result'].rsplit(': ', 1)[-1].rstrip('.')}.")
+    return text(f"I couldn't {what}: the tool failed ({etype}).")   # read by the Concierge, which tells the customer less
 
 
 # ---------------------------------------------------------------- the Concierge
@@ -222,16 +223,9 @@ def concierge(system, messages, tools):
 def _relay(c, first):
     """The Concierge's answer once its specialist has answered (or failed)."""
     said = c["result"] or ""
-    if c["error"]:
-        if "ContextWindowExceededError" in said:
-            n = (re.search(r"(\d+) holdings", said) or [None, "all"])[1]
-            return pick(RECOVERY, said).format(first=first, n=n)
-        return f"Sorry, {first}, something went wrong on my side and I couldn't finish that. Please try again in a moment."
-    if "unexpected error (" in said:
-        return AGENT_BUG_ANSWER.format(first=first)
-    m = re.search(r"couldn't (.+?) just now", said)
-    if m and "timed out" in said:
-        return f"Sorry, I couldn't {m.group(1)} right now. Please try again in a moment."
+    if c["error"] or "unexpected error (" in said or "the tool failed (" in said:   # the specialist failed, or one of its tools did
+        doing = "valuing your holdings" if re.search(r"valu", c["input"].get("question", ""), re.I) else DOING.get(c["name"], "working on that")
+        return pick(PROBLEM, said + first).format(first=first, doing=doing)
     lines = [l for l in said.splitlines() if l.startswith("- ")]
     if c["name"] == ASK["portfolio"] and lines:
         return "Here's your portfolio at a glance:\n\n" + "\n".join(lines) + "\n\nWould you like to rebalance, make any trades, or transfer funds?"

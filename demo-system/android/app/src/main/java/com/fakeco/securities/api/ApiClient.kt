@@ -57,10 +57,10 @@ class ApiClient(
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    // POST /api/chat can take up to 60 s; concierge-api gives up after 75 s and nginx after 120 s.
+    // POST /api/chat can take minutes (a runaway valuation); concierge-api gives up after 300 s and nginx after 330 s.
     private val chatClient: OkHttpClient = client.newBuilder()
-        .readTimeout(125, TimeUnit.SECONDS)
-        .callTimeout(125, TimeUnit.SECONDS)
+        .readTimeout(335, TimeUnit.SECONDS)
+        .callTimeout(335, TimeUnit.SECONDS)
         .build()
 
     // 3.1 Session

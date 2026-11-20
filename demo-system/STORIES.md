@@ -14,7 +14,7 @@ How the demo works:
   `concierge-web`, the load generator is `loadgen`. The Kubernetes metrics of the pods are in the dataset `fakeco-metrics`. Query "All
   datasets in this environment" when a story crosses services.
 - Story markers are off by default (`FAKECO_STORY_MARKERS`), because a marker title tells the audience what is broken. Use the time range instead.
-- Agent spans are `invoke_agent <Agent>`, `execute_event_loop_cycle`, `chat claude-haiku-4-5-20251001` and `execute_tool <tool>`. Queue spans are
+- Agent spans are `invoke_agent <Agent>`, `execute_event_loop_cycle`, `chat <model>` (the agent's model, also in `gen_ai.request.model`; set per agent with `FAKECO_AGENT_MODELS`, see "Which agent uses which model" in `README.md`) and `execute_tool <tool>`. Queue spans are
   `publish <queue>` and `process <queue>`; a `process` span is the root of its own trace, with a link to the `publish` span. Database spans are
   `<OPERATION> <table>`, such as `SELECT trades`.
 
@@ -22,7 +22,7 @@ How the demo works:
 
 **Provider rate limits (`rate-limit-afternoon`).** The model provider answers HTTP 429 on 45 % of the model calls (`model_rate_limit`), and every
 model call is 1.8 times slower (`model_slow`). The agent waits a short back-off and retries, so the customer gets an answer, only later. Find it in
-`concierge-orchestrator` and the `*-specialist` datasets: `HEATMAP(duration_ms) WHERE name = "chat claude-haiku-4-5-20251001"` shows the band move
+`concierge-orchestrator` and the `*-specialist` datasets: `HEATMAP(duration_ms) WHERE gen_ai.operation.name = chat` shows the band move
 up. Then `COUNT WHERE server.address = api.anthropic.com AND http.response.status_code = 429` (the simulated provider calls), or `COUNT GROUP BY gen_ai.request.retries` on the `chat` spans. A trace shows
 a failed `POST` (429) under the `chat` span, a gap, then the `POST` that succeeded. Honeycomb helps because the retry is a child span of the call
 it belongs to: the latency is not "the agent is slow" but "the provider rejects us and we wait", and you see it in one trace without a separate
@@ -60,7 +60,7 @@ query that ends long after the trace that started it, so you see that the databa
 **App hangs on send (`app-hangs-on-send`).** The newest app release, `0.2.0-demo`, hangs on 30 % of its sends (`app_hang_on_send`): the first model
 call of the Concierge never answers, and the person gives up after 20 to 60 s. 75 % of the customers have that release. Find it in
 `concierge-api` with `HEATMAP(duration_ms) WHERE name = "POST /api/chat"`, then BubbleUp on the slow band: `app.version = 0.2.0-demo` stands out.
-`COUNT WHERE http.response.status_code = 499 GROUP BY app.version` shows the same. In the trace, `chat claude-haiku-4-5-20251001` has
+`COUNT WHERE http.response.status_code = 499 GROUP BY app.version` shows the same. In the trace, the Concierge's `chat <model>` has
 `error.type = AbortError` and `invoke_agent Concierge` has `CancelledError`; in `loadgen`, the `loadgen chat turn` span has `error.type = Abandoned`.
 Honeycomb helps because the version is a field on every request: BubbleUp compares the slow requests with the others and names the release
 without anybody guessing.
@@ -148,7 +148,16 @@ holding". The PortfolioSpecialist lists the assets, then values them 10 at a tim
 grows by tens of thousands of tokens per model call until a call goes over the 200,000-token context window. About 3 % of the load generator's
 conversations start with this question, most of them as a whale. Find it in `portfolio-specialist` with `MAX(gen_ai.usage.input_tokens) GROUP BY
 app.customer.id` on the `chat` spans, or `COUNT WHERE error.type = ContextWindowExceededError`. The trace has ten `execute_tool get_asset_valuation`
-spans side by side in each cycle, and the last `chat` fails with HTTP 400. The Concierge still answers ("I couldn't finish that ..."). Honeycomb helps
+spans (100 to 500 ms each) side by side in each cycle, then a `chat` call of 10 to 25 s that reads the results; the turn takes about 3 min,
+and the last `chat` fails with HTTP 400. The Concierge still answers, without saying how it failed ("Sorry, Dana, I ran into a problem while valuing your holdings ... Please try again
+later."); every failed turn ends that way, with what the agent was doing and no retry of its own. When a load-generator customer tries again
+after an error or after giving up, they say so ("OK, that gave me an error last time. Can we try again? ..."); the app's "Try again" button sends
+the same words again (`app.chat.retry = true` on `POST /api/chat`). Each load generator starts at most one valuation conversation every 4 minutes, so the runaways do not pile up on a small cluster. They wait for the whole job on 30 % of the valuation asks; on the
+other 70 % the customer gives up after 20 to 90 s, as on any turn. If the customer gives up first, or the Concierge stops
+waiting, the PortfolioSpecialist does not stop: as in a real agent server, its run goes on valuing assets and paying for model calls nobody reads, until
+the context overflows. Its `invoke_agent PortfolioSpecialist` span ends minutes after the `POST /v1/ask` that answered 499 and is tagged
+`app.outlived_cancelled_parent = true` (`COUNT WHERE app.outlived_cancelled_parent = true GROUP BY name`). At most 3 runs per pod go on like this; only
+valuation runs do, every other run stops with its caller. Honeycomb helps
 because the token counts are on every model call: `SUM(gen_ai.usage.input_tokens) GROUP BY gen_ai.agent.name` shows that a few conversations of
 three customers cost more than the rest, and a high-cardinality `app.customer.id` names them.
 

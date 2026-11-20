@@ -2,14 +2,15 @@
 import os
 
 VERSION = "0.1.0"
-MODEL = os.environ.get("FAKECO_MODEL_NAME", "claude-haiku-4-5-20251001")
+MODEL = os.environ.get("FAKECO_MODEL_NAME", "claude-haiku-4-5-20251001")   # the model of every agent that FAKECO_AGENT_MODELS does not name
 PROVIDER = "anthropic"
 CONTEXT_LIMIT_TOKENS = 200_000
 TOOL_LIMIT_S = 8.0
 MAX_ATTEMPTS = 3
 HOLD_AMOUNT_USD = 10_000
 LATEST_APP_VERSION = "0.2.0-demo"
-HANG_CAP_S = 75.0   # concierge-api gives up on the Concierge after this long
+HANG_CAP_S = 300.0   # concierge-api gives up on the Concierge after this long: a whale's runaway valuation takes about 3 minutes
+SPECIALIST_LIMIT_S = HANG_CAP_S - 30   # the Concierge gives up on a specialist after this long, and still has time to answer
 
 # name -> kind, module that holds `app`, port when everything runs on one machine (FAKECO_LOCAL=1)
 SERVICES = {
@@ -39,6 +40,14 @@ SERVICES = {
 # queue -> the service that consumes it
 QUEUES = {"orders": "order-router", "transfers.outbound": "transfers-service", "sweeps": "sweep-service", "ach.returns": "ach-gateway",
           "settlement.instructions": "settlement-service", "notifications": "notification-service"}
+
+
+def model_for(agent):
+    """The model an agent calls: its entry in FAKECO_AGENT_MODELS ("PortfolioSpecialist=claude-opus-4-1-20250805,Concierge=claude-sonnet-4-5-20250929"), else MODEL."""
+    pairs = [p.strip() for p in os.environ.get("FAKECO_AGENT_MODELS", "").split(",") if p.strip()]
+    if any("=" not in p for p in pairs):
+        raise ValueError(f"FAKECO_AGENT_MODELS must be Agent=model pairs separated by commas, not {os.environ['FAKECO_AGENT_MODELS']!r}")
+    return dict(tuple(x.strip() for x in p.split("=", 1)) for p in pairs).get(agent, MODEL)
 
 
 def service_name():

@@ -15,5 +15,12 @@ data:
   FAKECO_ENV: demo
   # 1 is the speed of a real model call (seconds per answer). Lower it, for example 0.3, for quicker chats.
   FAKECO_MODEL_SPEED: "1"
+  # The model of every agent (spans, cost in Honeycomb, and latency: Sonnet takes 1.7 times as long as Haiku, Opus 3 times, model.MODEL_WEIGHTS).
+  # FAKECO_AGENT_MODELS overrides it per agent: Agent=model pairs separated by commas, for example
+  # "PortfolioSpecialist=claude-opus-4-1-20250805,Concierge=claude-sonnet-4-5-20250929". The agents are Concierge, PortfolioSpecialist,
+  # TradesSpecialist, TransfersSpecialist, RebalanceSpecialist and TicketSpecialist. Restart the agent pods after a change
+  # (README.md, "Which agent uses which model", has the commands and the time limits a slow model runs into).
+  FAKECO_MODEL_NAME: claude-haiku-4-5-20251001
+  FAKECO_AGENT_MODELS: "Concierge=claude-sonnet-4-5-20250929,PortfolioSpecialist=claude-sonnet-4-5-20250929"
   # "off": starting a story makes no Honeycomb marker (its title tells the audience which faults are on). Restart concierge-api after a change.
   FAKECO_STORY_MARKERS: "off"

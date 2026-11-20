@@ -43,6 +43,16 @@ class Behavior:
     down_other: float = .8           # ... for any other outcome
     pause_median: float = 6.0        # seconds between turns
     abandon: tuple = (20, 60)        # seconds without an answer before the person gives up
+    wait_valuation: float = .3       # after asking to value every holding, waits for the whole job; the others give up as on any turn (the run goes on)
+    abandon_valuation: tuple = (310, 330)   # ... how long those wait: past concierge-api's 300 s cap
+
+
+# What a person types before the same question when they try again: after an error, and after they gave up waiting. A pressed button or a
+# typed confirmation is sent again as it was (the app's "Try again" does the same).
+AGAIN = {"error": ["OK, that gave me an error last time. Can we try again? ", "Hmm, it went wrong before. Let's try once more: ",
+                   "That failed a minute ago, please try again: "],
+         "abandoned": ["Sorry, I gave up waiting. Can we try again? ", "That was taking forever, so let me ask again: ",
+                       "Still no answer on this one. Once more: "]}
 
 
 @dataclass
@@ -56,10 +66,10 @@ def cards(msg, kind):
     return [c for c in (msg or {}).get("cards") or [] if isinstance(c, dict) and c.get("type") == kind]
 
 
-def pick_flow(rng, surge):
-    """A flow name: START_FLOWS times the weight the active surge gives it (a flow the surge does not name keeps its weight)."""
+def pick_flow(rng, surge, skip=()):
+    """A flow name: START_FLOWS times the weight the active surge gives it (a flow the surge does not name keeps its weight). Never one in `skip`."""
     flows = (surge or {}).get("flows") or {}
-    weights = [w * max(0.0, num(flows.get(n), 1.0)) for n, w in START_FLOWS.items()]
+    weights = [0.0 if n in skip else w * max(0.0, num(flows.get(n), 1.0)) for n, w in START_FLOWS.items()]
     return rng.choices(list(START_FLOWS), weights)[0] if sum(weights) > 0 else "general"
 
 
@@ -201,6 +211,7 @@ class Conversation:
 
     async def ask(self, say):
         """Sends a message and returns the answer. After an error or an abandoned turn the person may try again; None means they left."""
+        question = say.text
         while True:
             msg, status = await self.send(say)
             if msg is not None:
@@ -211,11 +222,14 @@ class Conversation:
                 self.result = status
                 return None
             await self.lg.clock.sleep(human_pause(self.rng, self.b.pause_median))
+            if status in AGAIN and not say.chip and not say.step.endswith(("_confirm", "_cancel")):
+                say = Say(say.step, self.rng.choice(AGAIN[status]) + question)
 
     async def send(self, say):
         """One chat turn. Returns (message, "ok"), or (None, "abandoned") when no answer came within the person's patience, or (None, "error")."""
         lg = self.lg
-        deadline = self.rng.uniform(*self.b.abandon)
+        waits = say.step == "valuation" and self.rng.random() < self.b.wait_valuation
+        deadline = self.rng.uniform(*(self.b.abandon_valuation if waits else self.b.abandon))
         with span("loadgen chat turn", self.cid, self.flow, say.step, chip=say.chip) as sp:
             lg.counters.turns += 1
             try:
