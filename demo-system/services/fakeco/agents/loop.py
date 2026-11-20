@@ -17,7 +17,7 @@ MAX_CYCLES = 40
 MAX_RESULT_ATTR = 30_000
 BUG_ANSWER = ("I couldn't total your positions. An unexpected error ({type}: {message}) happened in my own code after the portfolio data came back, "
               "so I have no figures to give you.")
-FAILED_ANSWER = "I couldn't finish that: the model rejected my request ({type})."
+FAILED_ANSWER = "Sorry, I ran into a problem and couldn't finish that. Please try again later."   # the Concierge's own call can fail too: nothing about how
 
 
 def worst(*outcomes):
@@ -78,15 +78,18 @@ async def _tool(agent, use, common):
         return r
 
 
-async def run(agent, messages, base, *, system=None, stall=False, attrs=None):
-    """One agent run for the newest message of `messages`. base: the attributes every agent, cycle, model and tool span carries."""
+async def run(agent, messages, base, *, system=None, stall=False, attrs=None, on_start=None):
+    """One agent run for the newest message of `messages`. base: the attributes every agent, cycle, model and tool span carries.
+    on_start: called with the `invoke_agent` span as soon as it starts."""
     tr, system = telemetry.tracer(), system or agent.system
     common = {**base, **(attrs or {}), "gen_ai.agent.name": agent.name}
     res, msgs, cycles, tool_calls = Result(), list(messages), 0, 0
     with tr.start_as_current_span(f"invoke_agent {agent.name}", record_exception=False, set_status_on_exception=False, attributes={
-            **common, "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": config.MODEL, "gen_ai.input.messages": jd(model.parts(msgs[-1:])),
+            **common, "gen_ai.operation.name": "invoke_agent", "gen_ai.request.model": config.model_for(agent.name), "gen_ai.input.messages": jd(model.parts(msgs[-1:])),
             "gen_ai.system_instructions": jd([{"type": "text", "content": policies.system_text(system)}])}) as sp:
         res.span_context = sp.get_span_context()
+        if on_start:
+            on_start(sp)
         try:
             while not res.answer and cycles < MAX_CYCLES:
                 cycles += 1
@@ -99,7 +102,7 @@ async def run(agent, messages, base, *, system=None, stall=False, attrs=None):
                             telemetry.fail(cyc, e.error_type, str(e))
                             overflow = e.error_type == "ContextWindowExceededError"
                             res.error, res.outcome, res.cards = (e.error_type, str(e)), worst(res.outcome, "context_overflow" if overflow else "error"), []
-                            res.answer = policies.overflow_answer(msgs) if overflow else FAILED_ANSWER.format(type=e.error_type)
+                            res.answer = policies.overflow_answer(msgs) if overflow and agent.name != "Concierge" else FAILED_ANSWER
                             break
                         msgs.append({"role": "assistant", "content": reply["content"]})
                         uses = [b for b in reply["content"] if b["type"] == "tool_use"]
@@ -133,7 +136,7 @@ async def run(agent, messages, base, *, system=None, stall=False, attrs=None):
                         telemetry.fail(cyc, "CancelledError", "request cancelled by client")
                         raise
             if not res.answer:
-                res.answer, res.outcome = "I couldn't finish that in a reasonable number of steps.", worst(res.outcome, "error")
+                res.answer, res.outcome = FAILED_ANSWER, worst(res.outcome, "error")
         except asyncio.CancelledError:
             telemetry.fail(sp, "CancelledError", "request cancelled by client")
             raise

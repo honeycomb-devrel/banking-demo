@@ -65,8 +65,8 @@ export function createApp(cfg: AppConfig): AppResources {
           "alb.ingress.kubernetes.io/ssl-redirect": "443",
           "alb.ingress.kubernetes.io/healthcheck-path": "/healthz",
           "alb.ingress.kubernetes.io/healthcheck-interval-seconds": "30",
-          // a chat answer can take up to 75 s (hang faults) and nginx waits 120 s; the ALB's default is 60 s
-          "alb.ingress.kubernetes.io/load-balancer-attributes": "idle_timeout.timeout_seconds=120",
+          // a chat answer can take up to 300 s (a runaway valuation; concierge-api's cap) and nginx waits 330 s; the ALB's default is 60 s
+          "alb.ingress.kubernetes.io/load-balancer-attributes": "idle_timeout.timeout_seconds=330",
         },
       },
       spec: {

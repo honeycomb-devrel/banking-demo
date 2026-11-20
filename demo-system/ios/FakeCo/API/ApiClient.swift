@@ -94,10 +94,10 @@ final class ApiClient: @unchecked Sendable {
         let normal = configuration.copy() as! URLSessionConfiguration
         normal.timeoutIntervalForRequest = 30
         urlSession = URLSession(configuration: normal)
-        // POST /api/chat can take up to 60 s; concierge-api gives up after 75 s and nginx after 120 s.
+        // POST /api/chat can take minutes (a runaway valuation); concierge-api gives up after 300 s and nginx after 330 s.
         let chat = configuration.copy() as! URLSessionConfiguration
-        chat.timeoutIntervalForRequest = 125
-        chat.timeoutIntervalForResource = 125
+        chat.timeoutIntervalForRequest = 335
+        chat.timeoutIntervalForResource = 335
         chatURLSession = URLSession(configuration: chat)
     }
 

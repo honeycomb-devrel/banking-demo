@@ -26,7 +26,7 @@ describe("createApp", () => {
     expect(await valueOf(res.honeycombSecret.metadata.namespace)).to.equal("devrel-banking-demo");
   });
 
-  it("fronts web:8080 with an internet-facing ALB of its own group, with TLS, /healthz checks and a 120 s idle timeout", async () => {
+  it("fronts web:8080 with an internet-facing ALB of its own group, with TLS, /healthz checks and a 330 s idle timeout", async () => {
     const a = await valueOf(res.ingress.metadata.annotations);
     expect(a["kubernetes.io/ingress.class"]).to.equal("alb");
     expect(a["alb.ingress.kubernetes.io/group.name"]).to.equal("devrel-banking-demo");
@@ -35,7 +35,7 @@ describe("createApp", () => {
     expect(a["alb.ingress.kubernetes.io/certificate-arn"]).to.equal(base.certificateArn);
     expect(a["alb.ingress.kubernetes.io/ssl-redirect"]).to.equal("443");
     expect(a["alb.ingress.kubernetes.io/healthcheck-path"]).to.equal("/healthz");
-    expect(a["alb.ingress.kubernetes.io/load-balancer-attributes"]).to.equal("idle_timeout.timeout_seconds=120");
+    expect(a["alb.ingress.kubernetes.io/load-balancer-attributes"]).to.equal("idle_timeout.timeout_seconds=330");
     const spec = await valueOf(res.ingress.spec);
     expect(spec.tls).to.deep.equal([{ hosts: [base.hostname], secretName: "devrel-banking-demo-tls" }]);
     expect(spec.rules![0].host).to.equal(base.hostname);

@@ -32,7 +32,7 @@ docker run --rm -p 8080:8080 \
   fakeco-securities-web
 ```
 
-nginx listens on 8080 as the non-root `nginx` user. `/api/` goes to `API_UPSTREAM` with the path kept (read timeout 120 s), `/otlp/` goes to `OTLP_UPSTREAM` with the `/otlp` prefix removed, `/healthz` answers 200, and every other path returns `index.html`. The config is `nginx/default.conf.template`.
+nginx listens on 8080 as the non-root `nginx` user. `/api/` goes to `API_UPSTREAM` with the path kept (read timeout 330 s), `/otlp/` goes to `OTLP_UPSTREAM` with the `/otlp` prefix removed, `/healthz` answers 200, and every other path returns `index.html`. The config is `nginx/default.conf.template`.
 
 ## Who sees what
 

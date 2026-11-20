@@ -41,8 +41,9 @@ def pool():
     return _pool
 
 
-async def _run(sql, args, how, quiet=False, delay_s=0.0, attrs=None):
-    """delay_s: the statement takes this much longer (a slow database, for the fault flags): pg_sleep on the same connection, inside the span."""
+async def _run(sql, args, how, quiet=False, delay_s=0.0, attrs=None, latency_s=0.0):
+    """delay_s: the statement takes this much longer (a slow database, for the fault flags): pg_sleep on the same connection, inside the span.
+    latency_s: a store that is far away: a wait inside the span before a connection is taken, so it holds no connection."""
     op = sql.lstrip().split(None, 1)[0].upper()
     m = _TABLE.search(sql)
     table = m.group(1) if m else "?"
@@ -52,6 +53,8 @@ async def _run(sql, args, how, quiet=False, delay_s=0.0, attrs=None):
     with telemetry.tracer().start_as_current_span(f"{op} {table}", kind=SpanKind.CLIENT, attributes={
             "db.system.name": "postgresql", "db.operation.name": op, "db.collection.name": table, "db.query.text": " ".join(sql.split())[:1000], **(attrs or {})}) as sp:
         try:
+            if latency_s > 0:
+                await asyncio.sleep(latency_s)
             async with _pool.connection() as c:
                 if delay_s > 0:
                     await c.execute("SELECT pg_sleep(%s)", (float(delay_s),))
@@ -69,7 +72,7 @@ async def _one(cur): return await cur.fetchone()
 async def _count(cur): return cur.rowcount
 
 
-async def fetch(sql, *args, quiet=False, delay_s=0.0, attrs=None): return await _run(sql, args, _all, quiet, delay_s, attrs)
+async def fetch(sql, *args, quiet=False, delay_s=0.0, attrs=None, latency_s=0.0): return await _run(sql, args, _all, quiet, delay_s, attrs, latency_s)
 async def fetchrow(sql, *args, quiet=False, delay_s=0.0, attrs=None): return await _run(sql, args, _one, quiet, delay_s, attrs)
 async def execute(sql, *args, quiet=False, delay_s=0.0, attrs=None): return await _run(sql, args, _count, quiet, delay_s, attrs)
 

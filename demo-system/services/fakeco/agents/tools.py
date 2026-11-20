@@ -128,7 +128,7 @@ def concierge(conversation_id, customer):
     async def ask(name, args):
         service = by_tool[name]
         try:
-            r = await call(service, "POST", "/v1/ask", json={"conversation_id": conversation_id, "question": args["question"], "customer": customer}, timeout=180, route="/v1/ask")
+            r = await call(service, "POST", "/v1/ask", json={"conversation_id": conversation_id, "question": args["question"], "customer": customer}, timeout=config.SPECIALIST_LIMIT_S, route="/v1/ask")
         except (ServiceError, httpx.HTTPError) as e:
             message = f"{service} did not answer ({type(e).__name__})"
             return ToolResult(f"SpecialistUnavailableError: {message}", error=("SpecialistUnavailableError", message), outcome="error")
