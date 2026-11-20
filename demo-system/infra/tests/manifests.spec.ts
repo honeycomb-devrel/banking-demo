@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { HONEYCOMB_CHECKSUM, prodManifests, renderOverlay } from "../src/manifests";
+import { CONFIG_CHECKSUM, HONEYCOMB_CHECKSUM, prodManifests, renderOverlay } from "../src/manifests";
 import { s3ExportPolicy } from "../src/s3";
 
 const REFS = {
@@ -91,6 +91,16 @@ describe("the prod overlay (demo-system/k8s-prod), rendered", () => {
   it("restarts exactly the pods that read the Secret honeycomb when it changes", () => {
     const annotated = objs.filter((o) => o.spec?.template?.metadata?.annotations?.[HONEYCOMB_CHECKSUM]).map((o) => o.metadata.name).sort();
     expect(annotated).to.deep.equal(["concierge-api", "otel-collector"]);
+  });
+
+  it("restarts exactly the pods that read a ConfigMap when its data changes, since ConfigMaps are updated in place", () => {
+    const sum = (os: any[], name: string) => find(os, "Deployment", name).spec.template.metadata?.annotations?.[CONFIG_CHECKSUM];
+    const changed = structuredClone(overlay);
+    find(changed, "ConfigMap", "fakeco").data.FAKECO_AGENT_MODELS = "Concierge=claude-opus-4-1-20250805";
+    const after = prodManifests(changed, { images: REFS, honeycombChecksum: "h1", s3Export: S3 });
+    expect(sum(objs, "portfolio-specialist")).to.match(/^[0-9a-f]{16}$/);
+    expect(sum(after, "portfolio-specialist")).to.not.equal(sum(objs, "portfolio-specialist"));   // reads fakeco: restarts
+    expect(sum(after, "otel-collector")).to.equal(sum(objs, "otel-collector"));                   // reads only its own ConfigMaps: stays
   });
 
   it("does not change the rendered overlay it was given", () => {
