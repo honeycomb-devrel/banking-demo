@@ -1,4 +1,4 @@
-import { NavLink, Outlet, Link, useLocation } from "react-router-dom";
+import { NavLink, Outlet, Link, useLocation } from "react-router";
 import { useAuth } from "../auth";
 import type { Role } from "../types";
 
