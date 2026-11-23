@@ -14,7 +14,7 @@ import { NavigationTimingInstrumentation } from "@opentelemetry/browser-instrume
 import { ResourceTimingInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/resource-timing";
 import { UserActionInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/user-action";
 import { WebVitalsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/web-vitals";
-import type { LogRecordProcessor, SdkLogRecord } from "@opentelemetry/sdk-logs";
+import type { LogRecordProcessor, ReadWriteLogRecord } from "@opentelemetry/sdk-logs";
 import type { Span, SpanProcessor } from "@opentelemetry/sdk-trace";
 import { session } from "./api";
 import type { AppConfig, Person } from "./types";
@@ -64,7 +64,7 @@ class PersonaSpanProcessor implements SpanProcessor {
 }
 
 class PersonaLogRecordProcessor implements LogRecordProcessor {
-  onEmit(record: SdkLogRecord) {
+  onEmit(record: ReadWriteLogRecord) {
     record.setAttributes(personaAttributes());
   }
   forceFlush() {

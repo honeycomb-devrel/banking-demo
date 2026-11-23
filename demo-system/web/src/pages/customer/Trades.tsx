@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { api } from "../../api";
 import { Async, Badge, Empty, ErrorBox, PageHead, Panel, Seg } from "../../components/ui";
 import { num, usd, when } from "../../format";

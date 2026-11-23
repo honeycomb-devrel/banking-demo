@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import { api } from "../../api";
 import { Async, Badge, Empty, PageHead, Panel } from "../../components/ui";
 import { when } from "../../format";

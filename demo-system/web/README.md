@@ -1,6 +1,6 @@
 # FakeCo Securities: web frontend
 
-The browser app of the demo broker. React 18, TypeScript, Vite and react-router; no UI framework and no chart library. The build is plain static files. The API it speaks is section 3 of the demo-system specification, and its telemetry follows section 4.
+The browser app of the demo broker. React 19, TypeScript, Vite and react-router; no UI framework and no chart library. The build is plain static files. The API it speaks is section 3 of the demo-system specification, and its telemetry follows section 4.
 
 ## Run it
 

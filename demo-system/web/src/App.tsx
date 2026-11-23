@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { homeFor, useAuth } from "./auth";
 import Layout from "./components/Layout";
 import SignIn from "./pages/SignIn";

@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { api } from "../../api";
 import { Async, Badge, Donut, Empty, PageHead, Panel, Stat } from "../../components/ui";
 import { TicketList } from "../../components/TicketList";
