@@ -4,7 +4,7 @@ import asyncio, datetime as dt, logging, math, os, random, time
 from opentelemetry.trace import SpanKind
 from pydantic import BaseModel
 
-from .. import db, faults, queue, telemetry
+from .. import customers, db, faults, queue, telemetry
 from ..app import create_app
 from ._common import around, outside, start_run
 
@@ -147,7 +147,7 @@ async def match_lots(a):
 
 async def reconcile(a):
     """One account against the custodian: our positions, the custodian's, and for Bronze accounts the raw tax lots."""
-    attrs = {"account.id": a["id"], "app.customer.id": a["customer_id"], "app.customer.plan": a["plan"], "settlement.tax_lots": a["tax_lots"],
+    attrs = {"account.id": a["id"], **await customers.attrs(a["customer_id"]), "app.customer.plan": a["plan"], "settlement.tax_lots": a["tax_lots"],
              "settlement.lot_source": "lot-store" if a["plan"] == "bronze" else "consolidated"}
     if _cycle["id"]:
         attrs["settlement.cycle.id"] = _cycle["id"]

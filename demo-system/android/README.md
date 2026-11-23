@@ -36,7 +36,7 @@ export fails quietly and the app is unaffected. The table is the contract for th
 | What | Where it comes from | Shape |
 | --- | --- | --- |
 | Resource | `Telemetry.start` | `service.name` `concierge-android`, `service.version` (the app version, `0.2.0-demo`), `service.namespace` `fakeco-securities`, `deployment.environment.name` `demo`, plus the agent's `device.*`, `os.*`, `android.os.api_level`, `app.installation.id` |
-| Every span and log record | agent session manager; `globalAttributesSupplier` reading `SessionStore.person` | `session.id`; `app.persona.role` and `app.customer.id` or `app.staff.id` while someone is signed in (same as the web app); `app.screen.name` (the visible fragment or activity) |
+| Every span and log record | agent session manager; `globalAttributesSupplier` reading `SessionStore.person` | `session.id`; `app.persona.role` and `app.customer.id` (with `app.customer.name`) or `app.staff.id` while someone is signed in (same as the web app); `app.screen.name` (the visible fragment or activity) |
 | App start | agent startup instrumentation | `AppStart` span (`start.type` cold or warm) |
 | Screens | agent activity and fragment instrumentation | `Created`, `Resumed`, `Paused`, ... spans per `MainActivity` and per screen fragment (`SignInFragment`, `CustomerHomeFragment`, `ChatFragment`, `StaffHomeFragment`) |
 | Crashes, ANRs | agent crash and ANR instrumentation | `app.crash` and ANR events with the stack trace (the crash is sent at the next start if the process dies first) |
@@ -60,6 +60,6 @@ The iOS app should send the same telemetry through the same path, so one Honeyco
 
 - Same endpoint rule: OTLP/HTTP to `<server>/otlp/v1/traces` and `/v1/logs`, overridable; the collector holds the Honeycomb key, the app holds none.
 - Same resource: `service.name` `concierge-ios`, `service.namespace` `fakeco-securities`, `service.version` the app version, `deployment.environment.name` `demo`.
-- Same attributes on every span and log record: `session.id`, `app.persona.role`, `app.customer.id` or `app.staff.id`, `app.screen.name`.
+- Same attributes on every span and log record: `session.id`, `app.persona.role`, `app.customer.id` (with `app.customer.name`) or `app.staff.id`, `app.screen.name`.
 - Same API spans: one CLIENT span per `/api` call with W3C `traceparent`, `app.chat.chip` on the chat call, the three chat log records, the `gen_ai.evaluation.result` user feedback record, and `x-app-version` on requests.
 - The OpenTelemetry Swift SDK covers the rest: URLSession instrumentation for the API spans, the OTLP/HTTP exporters, and its app-start, lifecycle and network-status instrumentation where the Android agent has its own.

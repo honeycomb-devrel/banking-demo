@@ -43,7 +43,7 @@ class Ask(BaseModel):
 
 
 def _base(conversation_id, customer):
-    return {"gen_ai.conversation.id": conversation_id, "gen_ai.provider.name": config.PROVIDER, "app.customer.id": customer.id}
+    return {"gen_ai.conversation.id": conversation_id, "gen_ai.provider.name": config.PROVIDER, "app.customer.id": customer.id, "app.customer.name": customer.name}
 
 
 def as_messages(history):
@@ -84,7 +84,7 @@ def build():
             history = as_messages(body.history)
             messages = history + [{"role": "user", "content": body.message}]
             res = await or_disconnect(request, loop.run(agent, messages, _base(body.conversation_id, c), system=system, stall=stall, attrs={"app.prompt.version": version}))
-            evals.emit(body.conversation_id, body.message, history, res, {"app.prompt.version": version, "app.customer.id": c.id})
+            evals.emit(body.conversation_id, body.message, history, res, {"app.prompt.version": version, "app.customer.id": c.id, "app.customer.name": c.name})
             return {"answer": res.answer, "cards": res.cards, "outcome": res.outcome, "tool_calls": res.calls, "trace_id": f"{res.span_context.trace_id:032x}"}
     else:
 

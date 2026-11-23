@@ -3,7 +3,7 @@ import asyncio, time
 
 from pydantic import BaseModel
 
-from .. import db, faults, http, queue, telemetry
+from .. import customers, db, faults, http, queue, telemetry
 from ..app import create_app
 from ._common import around, money, notify, outside, start_run
 
@@ -55,7 +55,7 @@ async def sweep_account(account_id, customer_id):
 
 async def handle(m, span):
     p = m["payload"]
-    span.set_attributes({"bo.process": "cash_sweep", "account.id": p["account_id"], "app.customer.id": p["customer_id"], "sweep.cause": p["cause"], "sweep.delta_usd": p["delta"]})
+    span.set_attributes({"bo.process": "cash_sweep", "account.id": p["account_id"], **await customers.attrs(p["customer_id"]), "sweep.cause": p["cause"], "sweep.delta_usd": p["delta"]})
     direction, move = await sweep_account(p["account_id"], p["customer_id"])
     span.set_attributes({"sweep.decision": direction, "sweep.amount_usd": move})
     return "completed"

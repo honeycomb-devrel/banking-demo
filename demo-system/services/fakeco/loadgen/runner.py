@@ -8,7 +8,7 @@ from .. import config
 from .api import OPS_USER, Api
 from .conversation import WHALES, Behavior, Conversation, num, pick_flow
 from .transactions import Trader
-from .util import Clock, Counters, poisson, span
+from .util import Clock, Counters, names, poisson, span
 
 log = logging.getLogger("loadgen")
 
@@ -83,6 +83,7 @@ class LoadGen:
         try:
             people = (await self.api.client.get("/api/personas", timeout=10)).json()["customers"]
             self.customers = sorted(p["id"] for p in people)
+            names.update({p["id"]: p["name"] for p in people})
             self.whales = sorted(p["id"] for p in people if str(p.get("note", "")).startswith("Whale")) or [w for w in WHALES if w in self.customers]
         except Exception as e:   # the API is down or answered something else; the next poll tries again
             log.warning("could not read the customers: %s", type(e).__name__)

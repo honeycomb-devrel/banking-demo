@@ -63,6 +63,7 @@ final class TelemetryTests: XCTestCase {
         // GET /api/me runs after the token is stored, so it carries the persona; the login call did not have one yet.
         let me = try await apiSpan("/api/me")
         XCTAssertEqual(me.attributes["app.customer.id"], .string("CUS-0001"))
+        XCTAssertEqual(me.attributes["app.customer.name"], .string("Ana Diaz"))
         XCTAssertEqual(me.attributes["app.persona.role"], .string("customer"))
         XCTAssertNil(me.attributes["app.staff.id"])
         XCTAssertNil(login.attributes["app.customer.id"])

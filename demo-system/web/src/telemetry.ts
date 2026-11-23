@@ -43,6 +43,7 @@ function personaAttributes(): Record<string, string> {
   const attrs: Record<string, string> = { "session.id": sessionId };
   if (persona) {
     attrs[persona.role === "customer" ? "app.customer.id" : "app.staff.id"] = persona.id;
+    if (persona.role === "customer") attrs["app.customer.name"] = persona.name;
     attrs["app.persona.role"] = persona.role;
   }
   return attrs;
