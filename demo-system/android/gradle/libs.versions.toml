@@ -1,13 +1,13 @@
 [versions]
 # Kotlin, AGP and the OpenTelemetry Android agent move together: these are the versions
 # the opentelemetry-android 1.8.1 demo app is built with.
-agp = "9.4.1"
+agp = "9.5.2"
 kotlin = "2.4.21"
-byteBuddy = "1.18.15"
+byteBuddy = "1.18.17"
 opentelemetry-android = "1.8.1"
 opentelemetry-android-alpha = "1.8.1-alpha"
-opentelemetry = "1.67.0"
-opentelemetry-alpha = "1.67.0-alpha"
+opentelemetry = "1.68.0"
+opentelemetry-alpha = "1.68.0-alpha"
 okhttp = "5.5.1"
 compose-bom = "2026.09.00"
 lifecycle = "2.11.0"
@@ -46,7 +46,7 @@ desugar-jdk-libs = "com.android.tools:desugar_jdk_libs:2.1.5"
 
 junit = "junit:junit:4.13.2"
 # JVM screenshot tests of the Compose screens (no emulator needed): ./gradlew recordRoborazziDebug
-robolectric = "org.robolectric:robolectric:4.17"
+robolectric = "org.robolectric:robolectric:4.18"
 roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
 roborazzi-junit-rule = { module = "io.github.takahirom.roborazzi:roborazzi-junit-rule", version.ref = "roborazzi" }
