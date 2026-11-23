@@ -25,7 +25,7 @@ jobs:
           cache: pip
           cache-dependency-path: demo-system/services/requirements.txt
       - run: pip install -r demo-system/services/requirements.txt pytest
-      - run: python -m pytest tests -q
+      - run: python -m pytest -c /dev/null --rootdir=. tests -q  # -c: skip the repository root's pytest.ini (the generators' options)
         working-directory: demo-system/services
         env:
           FAKECO_LOCAL: "1"
