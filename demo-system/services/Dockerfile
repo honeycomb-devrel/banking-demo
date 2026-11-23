@@ -2,7 +2,7 @@
 #   python -m fakeco.run <service>     a service of fakeco/config.py
 #   python -m fakeco.seed              fill the database once
 #   python -m fakeco.loadgen           the load generator
-FROM python:3.12-slim
+FROM python:3.15-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 COPY requirements.txt .
