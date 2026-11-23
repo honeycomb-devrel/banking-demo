@@ -184,6 +184,17 @@ FAKECO_LOCAL=1 .venv/bin/python scripts/backoffice_check.py   # 16 end-to-end ca
 cd ../web && npm run build
 ```
 
+## Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens update PRs every week for the demo system's pip, npm, Gradle and Dockerfile dependencies and for
+GitHub Actions. The `demo-system` workflow (`.github/workflows/demo-system.yml`) runs the services tests, the web build and the Android unit tests on each one.
+
+- Minor and patch updates come as one PR per ecosystem. Each major upgrade comes as its own PR, except Kotlin, AGP and the OpenTelemetry
+  Android agent, which move together in one PR.
+- Python and Node majors in the Dockerfiles are not proposed: CI uses the same versions, so change both by hand.
+- Security alerts get a PR as soon as they appear when "Dependabot security updates" is on in the repository settings.
+- Nothing merges itself. Review and merge each PR by hand, then build and deploy again.
+
 ## Start again with fresh data
 
 ```sh
