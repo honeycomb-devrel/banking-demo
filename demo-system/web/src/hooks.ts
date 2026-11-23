@@ -25,7 +25,7 @@ export function useApi<T>(
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
-  const dataRef = useRef<T | undefined>();
+  const dataRef = useRef<T | undefined>(undefined);
   dataRef.current = data;
 
   useEffect(() => {

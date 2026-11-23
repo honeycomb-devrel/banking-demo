@@ -14,7 +14,7 @@ import { NavigationTimingInstrumentation } from "@opentelemetry/browser-instrume
 import { ResourceTimingInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/resource-timing";
 import { UserActionInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/user-action";
 import { WebVitalsInstrumentation } from "@opentelemetry/browser-instrumentation/experimental/web-vitals";
-import type { LogRecordProcessor, SdkLogRecord } from "@opentelemetry/sdk-logs";
+import type { LogRecordProcessor, ReadWriteLogRecord } from "@opentelemetry/sdk-logs";
 import type { Span, SpanProcessor } from "@opentelemetry/sdk-trace";
 import { session } from "./api";
 import type { AppConfig, Person } from "./types";
@@ -43,6 +43,7 @@ function personaAttributes(): Record<string, string> {
   const attrs: Record<string, string> = { "session.id": sessionId };
   if (persona) {
     attrs[persona.role === "customer" ? "app.customer.id" : "app.staff.id"] = persona.id;
+    if (persona.role === "customer") attrs["app.customer.name"] = persona.name;
     attrs["app.persona.role"] = persona.role;
   }
   return attrs;
@@ -63,7 +64,7 @@ class PersonaSpanProcessor implements SpanProcessor {
 }
 
 class PersonaLogRecordProcessor implements LogRecordProcessor {
-  onEmit(record: SdkLogRecord) {
+  onEmit(record: ReadWriteLogRecord) {
     record.setAttributes(personaAttributes());
   }
   forceFlush() {

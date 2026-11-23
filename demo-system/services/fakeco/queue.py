@@ -9,7 +9,7 @@ import asyncio, logging, random, time
 from opentelemetry import context as otel_context, propagate, trace
 from opentelemetry.trace import Link, SpanKind
 
-from . import config, db, faults, telemetry
+from . import config, customers, db, faults, telemetry
 
 log = logging.getLogger("fakeco.queue")
 MSG = {"messaging.system": "postgresql"}
@@ -40,7 +40,7 @@ async def publish(queue, kind, payload, *, ticket_id=None, customer_id=None, sum
         if ticket_id:
             sp.set_attributes({"ticket.id": ticket_id, "idempotency.key": ticket_id})
         if customer_id:
-            sp.set_attribute("app.customer.id", customer_id)
+            sp.set_attributes(await customers.attrs(customer_id))
         return row["id"]
 
 
@@ -78,7 +78,7 @@ async def _one(queue, handler, m, backoff):
     if m["ticket_id"]:
         attrs["ticket.id"] = m["ticket_id"]
     if m["customer_id"]:
-        attrs["app.customer.id"] = m["customer_id"]
+        attrs.update(await customers.attrs(m["customer_id"]))
     token = otel_context.attach(otel_context.Context())  # a new trace: the consumer is not a child of whatever started the worker
     try:
         with telemetry.tracer().start_as_current_span(f"process {queue}", kind=SpanKind.CONSUMER, attributes=attrs, links=links) as root:

@@ -454,6 +454,7 @@ def test_spans_are_roots_with_the_attributes_of_the_script_and_nothing_forbidden
         assert s.parent is None   # the load generator is the client at the start of each trace
         a = s.attributes
         assert a["app.synthetic"] is True and re.fullmatch(r"CUS-00\d\d", a["app.customer.id"])
+        assert a["app.customer.name"] == fake.customers[a["app.customer.id"]]["name"]
         assert a["app.loadgen.flow"] and a["app.loadgen.step"]
     assert all(isinstance(s.attributes["app.chat.chip"], bool) for s in turns)
     assert {s.attributes["app.loadgen.flow"] for s in turns} <= set(START_FLOWS)

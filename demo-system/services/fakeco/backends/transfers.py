@@ -4,7 +4,7 @@ import logging
 from opentelemetry import trace
 from pydantic import BaseModel, Field
 
-from .. import config, db, queue, tickets
+from .. import config, customers, db, queue, tickets
 from ..app import ApiError, create_app, who
 
 log = logging.getLogger("fakeco.transfers")
@@ -83,7 +83,7 @@ def build():
         if t["status"] != "held":
             raise ApiError(409, "not_held", f"transfer {transfer_id} is {t['status']}, not held")
         sp = trace.get_current_span()
-        sp.set_attributes({"transfer.id": transfer_id, "ticket.id": t["ticket_id"], "app.customer.id": t["customer_id"], "compliance.decision": body.decision, "app.staff.id": body.decided_by})
+        sp.set_attributes({"transfer.id": transfer_id, "ticket.id": t["ticket_id"], **await customers.attrs(t["customer_id"]), "compliance.decision": body.decision, "app.staff.id": body.decided_by})
         what = f"{'deposit' if t['direction'] == 'in' else 'withdrawal'} of ${t['amount']:,.2f}"
         if body.decision == "approve":
             await db.execute("UPDATE transfers SET status = 'queued', decided_by = %s, updated_at = now() WHERE id = %s", body.decided_by, transfer_id)

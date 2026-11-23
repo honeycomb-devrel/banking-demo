@@ -1,6 +1,6 @@
 # FakeCo Securities: web frontend
 
-The browser app of the demo broker. React 18, TypeScript, Vite and react-router; no UI framework and no chart library. The build is plain static files. The API it speaks is section 3 of the demo-system specification, and its telemetry follows section 4.
+The browser app of the demo broker. React 19, TypeScript, Vite and react-router; no UI framework and no chart library. The build is plain static files. The API it speaks is section 3 of the demo-system specification, and its telemetry follows section 4.
 
 ## Run it
 
@@ -49,7 +49,7 @@ Lists on the operations, compliance and support pages refresh every 5 s. The cus
 
 ## Telemetry
 
-`src/telemetry.ts` starts the OpenTelemetry browser SDK (`@opentelemetry/browser-sdk` with `@opentelemetry/browser-instrumentation`; not the classic `sdk-trace-web` packages) after `GET /api/config` (it waits at most 2.5 s for it). Resource `service.name` comes from the config (`concierge-web`) and `service.namespace` is `fakeco-securities`. The Fetch instrumentation makes the spans, named like `POST /api/chat`, and `/api` calls carry `traceparent`. The Navigation Timing instrumentation sends one `browser.navigation_timing` log record per page load (it replaces the classic document-load spans). Every span and log record gets `session.id` (one per tab), `app.persona.role` and `app.customer.id` or `app.staff.id`; chat sends also get `app.chat.chip`. Spans go to `<otlp_path>/v1/traces` and log records to `<otlp_path>/v1/logs` (OTLP/HTTP JSON). The path is on the page's own origin, so nginx forwards it to the collector and no CORS setup is needed; the collector is not exposed itself. If the collector is missing, the export fails without any message and the app is unaffected.
+`src/telemetry.ts` starts the OpenTelemetry browser SDK (`@opentelemetry/browser-sdk` with `@opentelemetry/browser-instrumentation`; not the classic `sdk-trace-web` packages) after `GET /api/config` (it waits at most 2.5 s for it). Resource `service.name` comes from the config (`concierge-web`) and `service.namespace` is `fakeco-securities`. The Fetch instrumentation makes the spans, named like `POST /api/chat`, and `/api` calls carry `traceparent`. The Navigation Timing instrumentation sends one `browser.navigation_timing` log record per page load (it replaces the classic document-load spans). Every span and log record gets `session.id` (one per tab), `app.persona.role` and `app.customer.id` (with `app.customer.name`) or `app.staff.id`; chat sends also get `app.chat.chip`. Spans go to `<otlp_path>/v1/traces` and log records to `<otlp_path>/v1/logs` (OTLP/HTTP JSON). The path is on the page's own origin, so nginx forwards it to the collector and no CORS setup is needed; the collector is not exposed itself. If the collector is missing, the export fails without any message and the app is unaffected.
 
 ## Layout of the code
 

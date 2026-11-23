@@ -13,7 +13,7 @@ from opentelemetry import trace
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 from pydantic import BaseModel, Field
 
-from . import config, db, faults, honeycomb, http, queue, telemetry, tickets
+from . import config, customers, db, faults, honeycomb, http, queue, telemetry, tickets
 from .app import ApiError, create_app, or_disconnect
 from .http import ServiceError, call
 from .stories import RELEASE_FLAGS
@@ -150,7 +150,7 @@ def need(*roles):
         sp = trace.get_current_span()
         sp.set_attribute("app.persona.role", p["role"])
         if p["role"] == "customer":
-            sp.set_attributes({"app.customer.id": p["id"], "account.id": p["account_id"]})
+            sp.set_attributes({"app.customer.id": p["id"], "app.customer.name": p["name"], "account.id": p["account_id"]})
             http.customer.set({"customer_id": p["id"], "account_id": p["account_id"]})
         else:
             sp.set_attribute("app.staff.id", p["id"])
@@ -330,7 +330,8 @@ def build():
             raise ApiError(404, "not_found", f"no person {body.user_id}")
         token = secrets.token_urlsafe(24)
         await db.execute("INSERT INTO sessions (token, user_id, role) VALUES (%s, %s, %s)", token, p["id"], p["role"])
-        trace.get_current_span().set_attributes({"app.persona.role": p["role"], "app.customer.id" if p["role"] == "customer" else "app.staff.id": p["id"]})
+        trace.get_current_span().set_attributes({"app.persona.role": p["role"], "app.customer.id" if p["role"] == "customer" else "app.staff.id": p["id"],
+                                                                  **({"app.customer.name": p["name"]} if p["role"] == "customer" else {})})
         return {"token": token, "user": person(p)}
 
     @app.get("/api/me")
@@ -461,7 +462,7 @@ def build():
     @app.get("/api/support/customers/{customer_id}")
     async def support_customer(customer_id: str, p=need("support", "operations")):
         c = await customer(customer_id)
-        trace.get_current_span().set_attribute("app.customer.id", c["id"])
+        trace.get_current_span().set_attributes({"app.customer.id": c["id"], "app.customer.name": c["name"]})
         s = await backend("portfolio-service", "GET", "/v1/portfolio/summary", headers=as_customer(c), route="/v1/portfolio/summary")
         return {"customer": person(c), **s,
                 "trades": await db.fetch(f"SELECT {TRADE} FROM trades WHERE account_id = %s ORDER BY created_at DESC, id DESC LIMIT 10", c["account_id"]),
@@ -477,7 +478,7 @@ def build():
         c = await db.fetchrow("SELECT c.id, c.customer_id, cu.name AS customer_name FROM conversations c JOIN customers cu ON cu.id = c.customer_id WHERE c.id = %s", conversation_id)
         if not c:
             raise ApiError(404, "not_found", "no such conversation")
-        trace.get_current_span().set_attributes({"app.customer.id": c["customer_id"], "app.conversation.id": conversation_id})
+        trace.get_current_span().set_attributes({**await customers.attrs(c["customer_id"]), "app.conversation.id": conversation_id})
         return {**c, "messages": await db.fetch(f"SELECT {MESSAGE}, tool_calls FROM messages WHERE conversation_id = %s ORDER BY id", conversation_id)}
 
     @app.post("/api/support/conversations/{conversation_id}/reply")
@@ -485,7 +486,7 @@ def build():
         c = await db.fetchrow("UPDATE conversations SET updated_at = now() WHERE id = %s RETURNING customer_id", conversation_id)
         if not c:
             raise ApiError(404, "not_found", "no such conversation")
-        trace.get_current_span().set_attributes({"app.customer.id": c["customer_id"], "app.conversation.id": conversation_id})
+        trace.get_current_span().set_attributes({**await customers.attrs(c["customer_id"]), "app.conversation.id": conversation_id})
         return {"message": await db.fetchrow(f"INSERT INTO messages (conversation_id, role, text, author) VALUES (%s, 'support', %s, %s) RETURNING {MESSAGE}", conversation_id, body.text, p["id"])}
 
     @app.get("/api/support/tickets")
@@ -498,7 +499,7 @@ def build():
         if not t:
             raise ApiError(404, "not_found", f"no ticket {ticket_id}")
         await db.execute("INSERT INTO ticket_notes (ticket_id, author, text) VALUES (%s, %s, %s)", ticket_id, p["id"], body.text)
-        trace.get_current_span().set_attributes({"ticket.id": ticket_id, "app.customer.id": t["customer_id"]})
+        trace.get_current_span().set_attributes({"ticket.id": ticket_id, **await customers.attrs(t["customer_id"])})
         return (await ticket_views([t]))[0]
 
     # ------------------------------------------------------------ 3.5 operations

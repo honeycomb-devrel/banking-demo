@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from opentelemetry import trace
 
-from . import config, db, http, telemetry
+from . import config, customers, db, http, telemetry
 
 log = logging.getLogger("fakeco")
 
@@ -52,7 +52,7 @@ class _CustomerContext:
         cid, aid = h.get(b"x-customer-id", b"").decode(), h.get(b"x-account-id", b"").decode()
         if not cid:
             return await self.app(scope, receive, send)
-        trace.get_current_span().set_attributes({"app.customer.id": cid, "account.id": aid})
+        trace.get_current_span().set_attributes({**await customers.attrs(cid), "account.id": aid})
         token = http.customer.set({"customer_id": cid, "account_id": aid})
         try:
             await self.app(scope, receive, send)

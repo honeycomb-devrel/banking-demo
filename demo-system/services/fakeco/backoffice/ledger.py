@@ -5,7 +5,7 @@ from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 from pydantic import BaseModel
 
-from .. import db, http, telemetry
+from .. import customers, db, http, telemetry
 from ..app import ApiError, create_app
 from ._common import request_sweep, start_run
 
@@ -61,7 +61,7 @@ async def _balance_event(account_id, customer_id, kind, amount, cause):
     token = http.customer.set({"customer_id": customer_id, "account_id": account_id})
     try:
         with telemetry.tracer().start_as_current_span("balance_event", attributes={
-                "account.id": account_id, "app.customer.id": customer_id, "ledger.entry_type": kind, "ledger.amount_usd": signed}):
+                "account.id": account_id, **await customers.attrs(customer_id), "ledger.entry_type": kind, "ledger.amount_usd": signed}):
             ref = f"BE-{random.getrandbits(40):010x}"
             await db.execute("INSERT INTO ledger_entries (account_id, entry_type, amount, ref_id) VALUES (%s, %s, %s, %s)", account_id, kind, signed, ref)
             await http.call("wallet-balance-service", "POST", f"/v1/wallets/{account_id}/{'credit' if signed > 0 else 'debit'}", json={"amount": amount, "ref_id": ref},

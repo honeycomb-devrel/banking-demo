@@ -1,5 +1,5 @@
 """The handler of the transfers.outbound queue (transfers-service runs it as the worker): limits, screening, risk, then the money moves."""
-from .. import config, db, http, queue, telemetry
+from .. import config, customers, db, http, queue, telemetry
 from ._common import money, notify, request_sweep
 
 DAILY_LIMIT_USD = 25_000
@@ -23,7 +23,7 @@ async def handle(m, span):
     if not x:
         return "failed", "transfer_not_found"
     acct, cust, amount, out = x["account_id"], x["customer_id"], x["amount"], x["direction"] == "out"
-    span.set_attributes({"bo.process": "cash_transfer", "account.id": acct, "app.customer.id": cust, "transfer.id": x["id"], "transfer.direction": x["direction"],
+    span.set_attributes({"bo.process": "cash_transfer", "account.id": acct, **await customers.attrs(cust), "transfer.id": x["id"], "transfer.direction": x["direction"],
                          "transfer.amount_usd": amount, "transfer.counterparty": x["counterparty"], "transfer.approved": bool(p.get("approved"))})
     if x["status"] in ("completed", "returned", "failed"):   # a message that comes twice does not move money twice
         span.set_attribute("transfer.status", x["status"])
