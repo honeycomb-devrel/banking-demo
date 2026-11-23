@@ -5,7 +5,7 @@ from opentelemetry import trace
 from opentelemetry.trace import SpanKind
 from pydantic import BaseModel
 
-from .. import db, faults, http, queue, telemetry
+from .. import customers, db, faults, http, queue, telemetry
 from ..app import ApiError, create_app
 from ._common import around, money, notify, outside
 
@@ -24,7 +24,7 @@ async def handle(m, span):
     t = await db.fetchrow("SELECT * FROM transfers WHERE id = %s", p["transfer_id"])
     if not t:
         return "failed", "transfer_not_found"
-    span.set_attributes({"bo.process": "ach_return", "transfer.id": t["id"], "account.id": t["account_id"], "app.customer.id": t["customer_id"], "ach.return_code": p["code"]})
+    span.set_attributes({"bo.process": "ach_return", "transfer.id": t["id"], "account.id": t["account_id"], **await customers.attrs(t["customer_id"]), "ach.return_code": p["code"]})
     if t["ticket_id"]:
         span.set_attribute("ticket.parent_id", t["ticket_id"])
     token = http.customer.set({"customer_id": t["customer_id"], "account_id": t["account_id"]})

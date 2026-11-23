@@ -27,6 +27,7 @@ enum Telemetry {
         static let sessionId = "session.id"
         static let personaRole = "app.persona.role"
         static let customerId = "app.customer.id"
+        static let customerName = "app.customer.name"
         static let staffId = "app.staff.id"
         static let screenName = "app.screen.name"
         static let chatChip = "app.chat.chip"
@@ -195,6 +196,7 @@ enum Telemetry {
         if let p = persona() {
             out[Key.personaRole] = .string(p.role.rawValue)
             out[p.role == .customer ? Key.customerId : Key.staffId] = .string(p.id)
+            if p.role == .customer { out[Key.customerName] = .string(p.name) }
         }
         if let screen = currentScreen { out[Key.screenName] = .string(screen) }
         return out

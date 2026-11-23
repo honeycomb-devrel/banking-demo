@@ -60,10 +60,13 @@ def human_pause(rng, median=6.0, lo=2.0, hi=30.0):
     return min(hi, max(lo, rng.lognormvariate(math.log(median), 0.5)))
 
 
+names = {}   # customer id -> full name, filled from /api/personas
+
+
 @contextlib.contextmanager
 def span(name, customer=None, flow=None, step=None, chip=None, **attrs):
     """A span of the load generator's own, the root of one trace (the httpx CLIENT spans of the calls inside it are its children)."""
-    a = {"app.synthetic": True, "app.customer.id": customer, "app.loadgen.flow": flow, "app.loadgen.step": step, "app.chat.chip": chip, **attrs}
+    a = {"app.synthetic": True, "app.customer.id": customer, "app.customer.name": names.get(customer), "app.loadgen.flow": flow, "app.loadgen.step": step, "app.chat.chip": chip, **attrs}
     a = {k: v for k, v in a.items() if v is not None}
     with telemetry.tracer().start_as_current_span(name, context=otel_context.Context(), attributes=a) as sp:
         yield sp

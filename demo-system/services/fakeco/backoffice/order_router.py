@@ -2,7 +2,7 @@
 import httpx
 from opentelemetry.trace import SpanKind
 
-from .. import db, http, queue, telemetry
+from .. import customers, db, http, queue, telemetry
 from ..app import create_app
 from ..http import ServiceError
 from ._common import money, notify, regular_hours, request_sweep
@@ -23,7 +23,7 @@ async def reject(trade, reason, span):
 async def order(m, span):
     p = m["payload"]
     tracer = telemetry.tracer()
-    span.set_attributes({"bo.process": "order_execution", "account.id": p["account_id"], "app.customer.id": p["customer_id"], "order.id": p["trade_id"], "order.leg": bool(p.get("leg"))})
+    span.set_attributes({"bo.process": "order_execution", "account.id": p["account_id"], **await customers.attrs(p["customer_id"]), "order.id": p["trade_id"], "order.leg": bool(p.get("leg"))})
     if not m["ticket_id"] and p.get("parent_ticket_id"):
         span.set_attribute("ticket.parent_id", p["parent_ticket_id"])
     await queue.set_ticket(m["ticket_id"], "processing", m["attempt"])
@@ -94,7 +94,7 @@ async def order(m, span):
 async def rebalance(m, span):
     """Plan the legs of an applied proposal and put one order per leg on the orders queue."""
     p = m["payload"]
-    span.set_attributes({"bo.process": "rebalance_execution", "account.id": p["account_id"], "app.customer.id": p["customer_id"], "rebalance.proposal": p["proposal_id"]})
+    span.set_attributes({"bo.process": "rebalance_execution", "account.id": p["account_id"], **await customers.attrs(p["customer_id"]), "rebalance.proposal": p["proposal_id"]})
     await queue.set_ticket(m["ticket_id"], "processing", m["attempt"])
     prop = await db.fetchrow("SELECT * FROM rebalance_proposals WHERE id = %s", p["proposal_id"])
     if not prop:

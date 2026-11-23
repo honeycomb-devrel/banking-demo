@@ -39,6 +39,7 @@ object Telemetry {
     val SESSION_ID: AttributeKey<String> = AttributeKey.stringKey("session.id")
     val PERSONA_ROLE: AttributeKey<String> = AttributeKey.stringKey("app.persona.role")
     val CUSTOMER_ID: AttributeKey<String> = AttributeKey.stringKey("app.customer.id")
+    val CUSTOMER_NAME: AttributeKey<String> = AttributeKey.stringKey("app.customer.name")
     val STAFF_ID: AttributeKey<String> = AttributeKey.stringKey("app.staff.id")
     val CHAT_CHIP: AttributeKey<Boolean> = AttributeKey.booleanKey("app.chat.chip")
 
@@ -110,6 +111,7 @@ object Telemetry {
         return Attributes.builder()
             .put(PERSONA_ROLE, p.role.json)
             .put(if (p.role == Role.CUSTOMER) CUSTOMER_ID else STAFF_ID, p.id)
+            .apply { if (p.role == Role.CUSTOMER) put(CUSTOMER_NAME, p.name) }
             .build()
     }
 
